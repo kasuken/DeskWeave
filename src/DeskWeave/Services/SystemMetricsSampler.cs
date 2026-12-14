@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using DeskWeave.Core;
 using static DeskWeave.Interop.NativeMethods;
@@ -12,13 +14,14 @@ public sealed record MemorySample(long Used, long Total, double Percent);
 
 public sealed record DiskSample(string Path, long Total, long Used, long Available, double Percent, double? ReadRate, double? WriteRate);
 
+public sealed record FanSample(string Name, double Rpm);
+
 public sealed record NetworkSample(
     bool Connected,
     string Kind,
     string Name,
     string Interface,
     string Address,
-    int? Signal,
     double? Download,
     double? Upload);
 
@@ -33,6 +36,10 @@ public sealed record SystemSample(
     IReadOnlyList<AcceleratorSample> Accelerators)
 {
     public IReadOnlyList<ProcessUsage> Processes { get; init; } = [];
+    public IReadOnlyList<FanSample> SystemFans { get; init; } = [];
+
+    public IEnumerable<FanSample> Fans => SystemFans.Concat(
+        Accelerators.Where(a => a.FanRpm.HasValue).Select(a => new FanSample(a.Name, a.FanRpm!.Value)));
 }
 
 /// <summary>
@@ -41,8 +48,6 @@ public sealed record SystemSample(
 /// </summary>
 public sealed partial class SystemMetricsSampler : IDisposable
 {
-    private static readonly TimeSpan ConnectionRefresh = TimeSpan.FromSeconds(10);
-
     private readonly string _diskPath = Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly AcceleratorSampler _accelerators = new();
@@ -58,9 +63,10 @@ public sealed partial class SystemMetricsSampler : IDisposable
     private bool _diskPrimed;
     private List<PerformanceCounter> _thermalZones = [];
     private bool _sensorsOpened;
+    private TimeSpan _nextTachometerProbe;
 
-    private (string Ssid, int? Signal) _wifi = (string.Empty, null);
-    private TimeSpan _wifiCheckedAt = TimeSpan.MinValue;
+    private readonly WifiConnectionCache _wifi = new(ReadWifi);
+    private WifiConnectionMonitor? _wifiMonitor;
 
     public SystemSample Sample()
     {
@@ -77,7 +83,7 @@ public sealed partial class SystemMetricsSampler : IDisposable
         var cpu = Rates.CpuUsage(_previousCpu, currentCpu);
         _previousCpu = currentCpu;
 
-        var network = SampleNetwork(now, elapsed);
+        var network = SampleNetwork(elapsed);
         _previousTime = now;
 
         var accelerators = _accelerators.Sample();
@@ -85,7 +91,43 @@ public sealed partial class SystemMetricsSampler : IDisposable
             accelerators)
         {
             Processes = _processes.Sample(_accelerators.ProcessUtilization, _accelerators.ProcessUtilizationAvailable),
+            SystemFans = ReadSystemFans(now),
         };
+    }
+
+    private IReadOnlyList<FanSample> ReadSystemFans(TimeSpan now)
+    {
+        if (now < _nextTachometerProbe) return [];
+
+        try
+        {
+            // Win32_Fan.DesiredSpeed is a target, not a measured RPM.
+            using var search = new ManagementObjectSearcher(@"root\cimv2",
+                "SELECT Name, DeviceID, CurrentReading FROM CIM_Tachometer",
+                new System.Management.EnumerationOptions { Rewindable = false, Timeout = TimeSpan.FromSeconds(1) });
+            using var sensors = search.Get();
+            var fans = new List<FanSample>();
+            foreach (var sensor in sensors)
+            {
+                using (sensor)
+                {
+                    if (sensor["CurrentReading"] is int rpm and >= 0)
+                    {
+                        var name = sensor["Name"] as string;
+                        fans.Add(new(string.IsNullOrWhiteSpace(name) ? sensor["DeviceID"] as string ?? "System fan" : name, rpm));
+                    }
+                }
+            }
+
+            if (fans.Count > 0) return fans;
+        }
+        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("System fan telemetry unavailable: {0}", ex.Message);
+        }
+
+        _nextTachometerProbe = now + TimeSpan.FromSeconds(30);
+        return [];
     }
 
     private static CpuTimes? ReadCpuTimes() =>
@@ -193,21 +235,27 @@ public sealed partial class SystemMetricsSampler : IDisposable
         }
     }
 
-    private NetworkSample SampleNetwork(TimeSpan now, TimeSpan elapsed)
+    private NetworkSample SampleNetwork(TimeSpan elapsed)
     {
         var nic = SelectInterface();
         if (nic is null)
         {
             _previousNetwork = null;
             _previousInterface = string.Empty;
-            return new NetworkSample(false, "Network", "Disconnected", string.Empty, string.Empty, null, null, null);
+            _wifi.Clear();
+            return new NetworkSample(false, "Network", "Disconnected", string.Empty, string.Empty, null, null);
         }
 
         var wifi = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
-        if (wifi && (nic.Id != _previousInterface || now - _wifiCheckedAt >= ConnectionRefresh))
+        var ssid = string.Empty;
+        if (wifi)
         {
-            _wifi = ReadWifi(nic.Name);
-            _wifiCheckedAt = now;
+            _wifiMonitor ??= new WifiConnectionMonitor();
+            ssid = _wifi.Get(nic.Id, nic.Name, _wifiMonitor.Version);
+        }
+        else
+        {
+            _wifi.Clear();
         }
 
         (long Received, long Sent)? counters = null;
@@ -232,8 +280,8 @@ public sealed partial class SystemMetricsSampler : IDisposable
             NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetT => "Ethernet",
             _ => "Network",
         };
-        var name = wifi && _wifi.Ssid.Length > 0 ? _wifi.Ssid : nic.Name;
-        return new NetworkSample(true, kind, name, nic.Description, AddressOf(nic), wifi ? _wifi.Signal : null, download, upload);
+        var name = wifi && ssid.Length > 0 ? ssid : nic.Name;
+        return new NetworkSample(true, kind, name, nic.Description, AddressOf(nic), download, upload);
     }
 
     /// <summary>Uses the kernel's best route to a public address (no packets are sent), like `ip route get`.</summary>
@@ -285,7 +333,7 @@ public sealed partial class SystemMetricsSampler : IDisposable
         return address?.ToString() ?? string.Empty;
     }
 
-    private static (string Ssid, int? Signal) ReadWifi(string interfaceName)
+    private static string ReadWifi(string interfaceName)
     {
         try
         {
@@ -297,27 +345,34 @@ public sealed partial class SystemMetricsSampler : IDisposable
             });
             if (process is null)
             {
-                return (string.Empty, null);
+                Trace.TraceWarning("Wi-Fi connection details unavailable: netsh did not start.");
+                return string.Empty;
             }
 
             var output = process.StandardOutput.ReadToEndAsync();
             if (!process.WaitForExit(2000) || !output.Wait(500))
             {
                 process.Kill();
-                return (string.Empty, null);
+                Trace.TraceWarning("Wi-Fi connection details unavailable: netsh timed out.");
+                return string.Empty;
+            }
+
+            if (process.ExitCode != 0)
+            {
+                Trace.TraceWarning("Wi-Fi connection details unavailable: netsh exited with code {0}.", process.ExitCode);
+                return string.Empty;
             }
 
             // netsh prints one block per wireless adapter, each starting with "Name".
             var blocks = BlockSplit().Split(output.Result);
             var block = blocks.FirstOrDefault(b => b.Contains(interfaceName, StringComparison.OrdinalIgnoreCase)) ?? output.Result;
             var ssid = SsidLine().Match(block);
-            var signal = SignalLine().Match(block);
-            return (ssid.Success ? ssid.Groups[1].Value.Trim() : string.Empty,
-                    signal.Success ? int.Parse(signal.Groups[1].Value) : null);
+            return ssid.Success ? ssid.Groups[1].Value.Trim() : string.Empty;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            return (string.Empty, null);
+            Trace.TraceWarning("Wi-Fi connection details unavailable: {0}", ex.Message);
+            return string.Empty;
         }
     }
 
@@ -326,9 +381,6 @@ public sealed partial class SystemMetricsSampler : IDisposable
 
     [GeneratedRegex(@"(?m)^\s*SSID\s*:\s*(.+?)\s*$", RegexOptions.CultureInvariant)]
     private static partial Regex SsidLine();
-
-    [GeneratedRegex(@"(?m)^\s*Signal\s*:\s*(\d+)\s*%", RegexOptions.CultureInvariant)]
-    private static partial Regex SignalLine();
 
     private void DisposeSensors()
     {
@@ -342,5 +394,9 @@ public sealed partial class SystemMetricsSampler : IDisposable
         _thermalZones = [];
     }
 
-    public void Dispose() => DisposeSensors();
+    public void Dispose()
+    {
+        _wifiMonitor?.Dispose();
+        DisposeSensors();
+    }
 }

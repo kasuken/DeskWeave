@@ -124,11 +124,11 @@ public class AcceleratorMetricsTests
     }
 
     [Fact]
-    public void Measured_idle_and_stopped_fan_remain_visible_without_unavailable_rows()
+    public void Accelerator_card_keeps_measured_idle_but_does_not_duplicate_the_fan_section()
     {
         var sample = Missing() with { Utilization = 0, FanRpm = 0 };
         Assert.True(sample.HasTelemetry);
-        Assert.Equal([new("Load", "0%"), new AcceleratorRow("Fan", "0 RPM")], AcceleratorPresentation.Rows(sample));
+        Assert.Equal(new AcceleratorRow("Load", "0%"), Assert.Single(AcceleratorPresentation.Rows(sample)));
     }
 
     [Fact]

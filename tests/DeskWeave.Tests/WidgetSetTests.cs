@@ -32,7 +32,7 @@ public class WidgetSetTests(WpfFixture fixture)
                     DedicatedUsed = null, SharedUsed = null,
                 };
                 var sample = new SystemSample(0, 8, new MemorySample(1024, 2048, 50), null, null, null,
-                    new NetworkSample(false, "Network", "Disconnected", "", "", null, null, null),
+                    new NetworkSample(false, "Network", "Disconnected", "", "", null, null),
                     [idle, unavailable])
                 {
                     Processes =

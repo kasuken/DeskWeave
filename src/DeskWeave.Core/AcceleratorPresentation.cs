@@ -25,8 +25,6 @@ public static class AcceleratorPresentation
             rows.Add(new("Temperature", Formatting.Temperature(temperature)));
         if (sample.PowerPercent is { } power)
             rows.Add(new("Power (relative)", $"{power:0.#}%"));
-        if (sample.FanRpm is { } fan)
-            rows.Add(new("Fan", $"{fan:0} RPM"));
         return rows;
     }
 

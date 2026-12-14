@@ -2,6 +2,16 @@
 
 All notable changes to DeskWeave are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning.
 
+## [0.6.0] - 2026-12-14
+
+### Added
+
+- **Fan readings** - Show available system and adapter fan speeds together, including stopped fans.
+
+### Changed
+
+- **Wi-Fi details** - Refresh the network name on connection changes instead of polling; remove the stale signal-strength display.
+
 ## [0.5.0] - 2026-11-17
 
 ### Changed

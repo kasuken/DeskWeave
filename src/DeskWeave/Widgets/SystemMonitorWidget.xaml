@@ -72,6 +72,15 @@
                 </TextBlock>
             </Grid>
 
+            <Grid x:Name="FanSection" Margin="0,0,0,10" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="52" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <TextBlock Style="{StaticResource Label}" VerticalAlignment="Top" Text="FANS" />
+                <StackPanel x:Name="FanRows" Grid.Column="1" />
+            </Grid>
+
             <ItemsControl x:Name="Accelerators">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -106,7 +115,6 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="52" />
                     <ColumnDefinition />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Style="{StaticResource Label}" Text="NET" />
                 <TextBlock Grid.Column="1" Style="{StaticResource Value}">
@@ -114,7 +122,6 @@
                     <Run x:Name="NetKind" Text="Network" Foreground="{StaticResource MutedBrush}" />
                     <Run x:Name="NetName" Text="Disconnected" />
                 </TextBlock>
-                <TextBlock x:Name="NetSignal" Grid.Column="2" Style="{StaticResource Value}" />
             </Grid>
             <TextBlock x:Name="NetAddress" Margin="52,2,0,2" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" />
             <TextBlock Margin="52,0,0,0" Style="{StaticResource Value}">

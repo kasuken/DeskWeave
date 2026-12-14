@@ -48,8 +48,10 @@ public partial class SystemMonitorWidget : UserControl
         CpuTemp.Text = Formatting.Temperature(sample.CpuTemperature);
         CpuTemp.Foreground = TemperatureBrush(sample.CpuTemperature);
         SsdTemp.Text = Formatting.Temperature(sample.SsdTemperature);
-        Accelerators.ItemsSource = sample.Accelerators.Where(a => a.HasTelemetry)
-            .Select(a => new AcceleratorCard(a.Name, a.Kind, AcceleratorPresentation.Rows(a))).ToArray();
+        UpdateFans(sample.Fans);
+        Accelerators.ItemsSource = sample.Accelerators
+            .Select(a => new AcceleratorCard(a.Name, a.Kind, AcceleratorPresentation.Rows(a)))
+            .Where(card => card.Rows.Count != 0).ToArray();
 
         var network = sample.Network;
         var connectedBrush = Brush(network.Connected ? "GreenBrush" : "MutedBrush");
@@ -57,13 +59,25 @@ public partial class SystemMonitorWidget : UserControl
         NetKind.Foreground = connectedBrush;
         NetKind.Text = network.Kind;
         NetName.Text = network.Name;
-        NetSignal.Text = network.Signal is { } signal ? $"{signal}%" : string.Empty;
         NetAddress.Text = network.Connected ? $"{network.Address}  ·  {network.Interface}" : string.Empty;
         NetDown.Text = " " + Formatting.Rate(network.Download);
         NetUp.Text = " " + Formatting.Rate(network.Upload);
     }
 
     public sealed record AcceleratorCard(string Name, string Kind, IReadOnlyList<AcceleratorRow> Rows);
+
+    private void UpdateFans(IEnumerable<FanSample> fans)
+    {
+        var index = 0;
+        var rows = FanRows.Children;
+        foreach (var fan in fans)
+        {
+            if (index == rows.Count) rows.Add(new FanRow());
+            ((FanRow)rows[index++]).Update(fan);
+        }
+        if (index < rows.Count) rows.RemoveRange(index, rows.Count - index);
+        FanSection.Visibility = index == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     private void SetMeter(ProgressBar meter, TextBlock value, double? percent)
     {

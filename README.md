@@ -24,8 +24,8 @@ Built with **.NET 10 + WPF**, styled with the Neon Intrusion palette, and inspir
 
 Download the self-contained Windows x64 build from [GitHub Releases](https://github.com/kasuken/DeskWeave/releases/latest):
 
-1. Download [DeskWeave-0.5.0-win-x64.zip](https://github.com/kasuken/DeskWeave/releases/download/v0.5.0/DeskWeave-0.5.0-win-x64.zip) and [SHA256SUMS.txt](https://github.com/kasuken/DeskWeave/releases/download/v0.5.0/SHA256SUMS.txt).
-2. Compare `Get-FileHash .\DeskWeave-0.5.0-win-x64.zip -Algorithm SHA256` with the checksum file.
+1. Download [DeskWeave-0.6.0-win-x64.zip](https://github.com/kasuken/DeskWeave/releases/download/v0.6.0/DeskWeave-0.6.0-win-x64.zip) and [SHA256SUMS.txt](https://github.com/kasuken/DeskWeave/releases/download/v0.6.0/SHA256SUMS.txt).
+2. Compare `Get-FileHash .\DeskWeave-0.6.0-win-x64.zip -Algorithm SHA256` with the checksum file.
 3. Extract the **entire** ZIP to a stable, writable folder, then run `DeskWeave.exe` inside its folder. Keep the bundled files together.
 
 Requires a Windows 10/11 x64 desktop supported by .NET 10. The portable ZIP includes the runtime; no SDK or runtime installation and no administrator access are needed. Linux and macOS cannot run the WPF app. Provider CLIs and paid accounts are optional; the other widgets work without them.
@@ -134,6 +134,8 @@ Status and quota caches retain last-known data for up to **24 hours**. Offline r
 > [!WARNING]
 > The system panel displays your network name and IP address. Review screenshots before sharing them, and never publish provider credential files or raw authentication responses.
 
+The Wi-Fi name is read when a Wi-Fi connection is selected or changes, not periodically. Windows may treat the Wi-Fi details query as location-sensitive.
+
 ## Hardware and desktop limits
 
 GPU/NPU readings depend on the Windows version, hardware and driver. No extra monitoring driver or vendor package is installed. Unsupported accelerator readings are **hidden**, not invented; an adapter with no meaningful live telemetry is hidden too.
@@ -146,7 +148,8 @@ GPU/NPU readings depend on the Windows version, hardware and driver. No extra mo
 - The separate Top Processes panel lists the top three processes independently by CPU, working-set memory and GPU, with color-coded rankings and comparison bars. Bars are relative to the leading process in each section, not overall resource capacity; the numbers show actual usage. Process CPU is normalized to total logical-processor capacity; GPU usage follows the busiest engine. Windows does not expose meaningful per-thread memory or GPU attribution.
 - Dedicated and shared memory are separate. Shared capacity is a limit, not reserved VRAM; integrated-GPU dedicated capacity is not necessarily discrete VRAM.
 - NPU identity does not guarantee usable utilization counters. Only explicitly identified NPUs receive that label; other compute-only devices are labeled Accelerator.
-- Temperature, fan RPM and **relative power percentage** appear only when supported. Relative power is not watts. Sensor queries use physical node 0 on linked adapters.
+- **FANS**, directly below **TEMP**, lists each available Windows tachometer or adapter fan reading by name and RPM. The icon spins for positive RPM unless Windows animations are off. A measured `0 RPM` stays visible with a still icon; if nothing reports live RPM, the section is hidden. Many CPU and case fans do not expose live speed to Windows.
+- Adapter temperature and **relative power percentage** appear only when supported. Relative power is not watts. Adapter sensor queries use physical node 0 on linked adapters.
 - CPU temperature is the hottest available ACPI thermal zone, not necessarily the CPU package. SSD temperature is currently unimplemented and remains `N/A`; running as administrator does not enable it.
 
 </details>
@@ -173,14 +176,14 @@ dotnet test .\DeskWeave.slnx --configuration Release --no-build
 
 The tray is the interactive surface; `WidgetHost` owns shared data loops and `WidgetSet` owns each screen's windows. Keep provider parsing in Core and Windows-specific work in the WPF project.
 
-To reproduce the portable build from the [v0.5.0 source](https://github.com/kasuken/DeskWeave/tree/v0.5.0), use .NET SDK 10.0.404 on Windows x64:
+To reproduce the portable build from the [v0.6.0 source](https://github.com/kasuken/DeskWeave/tree/v0.6.0), use .NET SDK 10.0.405 on Windows x64:
 
 ```powershell
-dotnet publish .\src\DeskWeave\DeskWeave.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false --output .\artifacts\DeskWeave-0.5.0-win-x64
-Copy-Item .\README.md, .\CHANGELOG.md -Destination .\artifacts\DeskWeave-0.5.0-win-x64
-New-Item -ItemType Directory -Path .\artifacts\DeskWeave-0.5.0-win-x64\docs -Force
-Copy-Item .\docs\agent-activity.md -Destination .\artifacts\DeskWeave-0.5.0-win-x64\docs
-Compress-Archive -Path .\artifacts\DeskWeave-0.5.0-win-x64 -DestinationPath .\artifacts\DeskWeave-0.5.0-win-x64.zip
+dotnet publish .\src\DeskWeave\DeskWeave.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false --output .\artifacts\DeskWeave-0.6.0-win-x64
+Copy-Item .\README.md, .\CHANGELOG.md -Destination .\artifacts\DeskWeave-0.6.0-win-x64
+New-Item -ItemType Directory -Path .\artifacts\DeskWeave-0.6.0-win-x64\docs -Force
+Copy-Item .\docs\agent-activity.md -Destination .\artifacts\DeskWeave-0.6.0-win-x64\docs
+Compress-Archive -Path .\artifacts\DeskWeave-0.6.0-win-x64 -DestinationPath .\artifacts\DeskWeave-0.6.0-win-x64.zip
 ```
 
 `--self-contained true` includes the .NET runtime in the publish folder. Package the entire folder in the release ZIP, not just `DeskWeave.exe`.
