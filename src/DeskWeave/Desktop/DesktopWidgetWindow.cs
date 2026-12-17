@@ -45,11 +45,14 @@ public sealed class DesktopWidgetWindow : Window
     }
 
     /// <summary>Size of the scaled widget in device-independent pixels, valid even while hidden.</summary>
-    public Size MeasureScaled()
+    public Size MeasureScaled() => MeasureUnconstrained((UIElement)Content);
+
+    internal Size MeasureUnscaled() => MeasureUnconstrained(Widget);
+
+    private static Size MeasureUnconstrained(UIElement element)
     {
-        var root = (UIElement)Content;
-        root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        return root.DesiredSize;
+        element.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return element.DesiredSize;
     }
 
     protected override void OnSourceInitialized(EventArgs e)

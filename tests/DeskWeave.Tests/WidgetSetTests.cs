@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using DeskWeave.Core;
 using DeskWeave.Core.AiQuota;
 using DeskWeave.Core.Display;
@@ -118,6 +119,21 @@ public class WidgetSetTests(WpfFixture fixture)
                 Application.Current.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 Assert.Equal(firstMonitor.ActualWidth, firstProcesses.ActualWidth, 6);
                 Assert.False(firstWindows.Single(w => w.Widget is AiQuotaWidget).IsVisible);
+
+                sets[0].Layout();
+                Application.Current.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var scaleChanges = 0;
+                var sizeChanges = 0;
+                foreach (var panel in new[] { firstMonitor, firstProcesses })
+                {
+                    var transform = Assert.IsType<ScaleTransform>(Assert.IsType<Decorator>(panel.Content).LayoutTransform);
+                    transform.Changed += (_, _) => scaleChanges++;
+                    panel.SizeChanged += (_, _) => sizeChanges++;
+                }
+                sets[0].Layout();
+                Application.Current.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Equal(0, scaleChanges);
+                Assert.Equal(0, sizeChanges);
 
                 sets[0].Display = display;
                 sets[0].Update(sample);

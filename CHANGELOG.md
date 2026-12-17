@@ -2,6 +2,12 @@
 
 All notable changes to DeskWeave are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning.
 
+## [0.6.1] - 2026-12-17
+
+### Fixed
+
+- **System and Top Processes** - Fix flicker caused by the panels repeatedly resizing on shorter displays.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

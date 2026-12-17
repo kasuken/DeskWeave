@@ -84,10 +84,10 @@ internal sealed class WidgetSet
         var margin = BaseMargin * scale;
         var gap = BaseGap * scale;
 
-        foreach (var window in Windows)
-        {
-            window.Scale = scale;
-        }
+        _clockWindow.Scale = scale;
+        _quotaWindow.Scale = scale;
+        _agentsWindow.Scale = scale;
+        _githubWindow.Scale = scale;
 
         // World clock: bottom center, wrapping to fit the screen width.
         _clock.SetAvailableWidth((width - 2 * margin) / scale);
@@ -95,26 +95,26 @@ internal sealed class WidgetSet
         var clockTop = height - margin - clockSize.Height;
         Place(_clockWindow, (width - clockSize.Width) / 2, clockTop);
 
-        // System monitor: top right.
-        var monitorSize = _monitorWindow.MeasureScaled();
+        // Fit the stack without temporarily resizing either live window to the default scale.
         var availableHeight = clockTop - gap - margin;
-        var processesSize = _processesWindow.MeasureScaled();
-        var monitorHeightBudget = availableHeight - gap - processesSize.Height;
-        var showProcessesBelowMonitor = monitorHeightBudget > 0;
-        if (showProcessesBelowMonitor && monitorSize.Height > monitorHeightBudget)
+        var stackHeight = availableHeight - gap;
+        var monitorHeight = _monitorWindow.MeasureUnscaled().Height;
+        var processesHeight = _processesWindow.MeasureUnscaled().Height;
+        var showProcessesBelowMonitor = processesHeight * scale < stackHeight;
+        var monitorScale = scale;
+        var processesScale = scale;
+        if (showProcessesBelowMonitor)
         {
-            var stackScale = scale * (availableHeight - gap) / (monitorSize.Height + processesSize.Height);
-            _monitorWindow.Scale = stackScale;
-            _processesWindow.Scale = stackScale;
-            monitorSize = _monitorWindow.MeasureScaled();
-            processesSize = _processesWindow.MeasureScaled();
+            monitorScale = processesScale = Math.Min(scale, stackHeight / (monitorHeight + processesHeight));
         }
-        else if (!showProcessesBelowMonitor && monitorSize.Height > availableHeight && availableHeight > 0)
+        else if (availableHeight > 0 && monitorHeight * scale > availableHeight)
         {
             // Read-only widgets cannot scroll. Fit all adapters above the clock instead of clipping.
-            _monitorWindow.Scale = scale * availableHeight / monitorSize.Height;
-            monitorSize = _monitorWindow.MeasureScaled();
+            monitorScale = availableHeight / monitorHeight;
         }
+        _monitorWindow.Scale = monitorScale;
+        _processesWindow.Scale = processesScale;
+        var monitorSize = _monitorWindow.MeasureScaled();
         var monitorLeft = width - margin - monitorSize.Width;
         var monitorBottom = margin + monitorSize.Height;
         Place(_monitorWindow, monitorLeft, margin);
@@ -122,6 +122,7 @@ internal sealed class WidgetSet
         var processesBottom = monitorBottom;
         if (showProcessesBelowMonitor)
         {
+            var processesSize = _processesWindow.MeasureScaled();
             var processesTop = monitorBottom + gap;
             Place(_processesWindow, width - margin - processesSize.Width, processesTop);
             processesBottom = processesTop + processesSize.Height;
