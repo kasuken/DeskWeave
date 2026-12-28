@@ -11,7 +11,7 @@ AI subscription quotas. Machine health. Service status. World time. Native Windo
 ## Less tab-switching. More context.
 
 - **See your AI headroom.** Recognized paid Claude, Codex, GitHub Copilot and Antigravity plans, with available usage meters and reset times.
-- **Know what your machine is doing.** Ring gauges for CPU, RAM, system drive and battery, CPU history, compressed memory, commit and page file, top processes by CPU/memory/GPU, drive I/O, network rates with today's totals, and GPU/NPU telemetry where Windows exposes it.
+- **Know what your machine is doing.** Ring gauges for CPU, RAM, system drive and battery, CPU history, compressed memory, commit and page file, top processes by CPU/memory/GPU, free space on every fixed drive, system drive I/O, network rates with today's totals, and GPU/NPU telemetry where Windows exposes it.
 - **Catch what needs a look.** A short list of conditions that have lasted long enough to matter, local dev servers with their ports and idle time, and your last 24 hours of CPU by app.
 - **Check service health before debugging your setup.** Public GitHub, Claude and OpenAI status, affected components, active incidents and scheduled maintenance.
 - **Work across time zones.** Your local clock takes center stage, with eight cities on each side, UTC offsets and day-change markers.
@@ -25,8 +25,8 @@ Built with **.NET 10 + WPF**, styled with the Neon Intrusion palette, and inspir
 
 Download the self-contained Windows x64 build from [GitHub Releases](https://github.com/kasuken/DeskWeave/releases/latest):
 
-1. Download [DeskWeave-0.7.0-win-x64.zip](https://github.com/kasuken/DeskWeave/releases/download/v0.7.0/DeskWeave-0.7.0-win-x64.zip) and [SHA256SUMS.txt](https://github.com/kasuken/DeskWeave/releases/download/v0.7.0/SHA256SUMS.txt).
-2. Compare `Get-FileHash .\DeskWeave-0.7.0-win-x64.zip -Algorithm SHA256` with the checksum file.
+1. Download [DeskWeave-0.7.1-win-x64.zip](https://github.com/kasuken/DeskWeave/releases/download/v0.7.1/DeskWeave-0.7.1-win-x64.zip) and [SHA256SUMS.txt](https://github.com/kasuken/DeskWeave/releases/download/v0.7.1/SHA256SUMS.txt).
+2. Compare `Get-FileHash .\DeskWeave-0.7.1-win-x64.zip -Algorithm SHA256` with the checksum file.
 3. Extract the **entire** ZIP to a stable, writable folder, then run `DeskWeave.exe` inside its folder. Keep the bundled files together.
 
 Requires a Windows 10/11 x64 desktop supported by .NET 10. The portable ZIP includes the runtime; no SDK or runtime installation and no administrator access are needed. Linux and macOS cannot run the WPF app. Provider CLIs and paid accounts are optional; the other widgets work without them.
@@ -122,7 +122,7 @@ These three panels are on by default. Turn each one off or on again from **Panel
 | App keeps a CPU core busy | One process stays at or above 90% of one logical processor for 10 minutes. |
 | App memory keeps growing | One process grows by at least 512 MiB and 25% over 15-30 minutes, rising steadily and still near its peak. |
 | Memory or commit running low | RAM or commit charge stays at 90% or more for two minutes. RAM at 95% is critical. |
-| System drive almost full | Less than 10% or 5 GiB free. Less than 3% or 1 GiB is critical. |
+| Drive almost full | The system drive has less than 10% or 5 GiB free; less than 3% or 1 GiB is critical. Another fixed drive must be low on both: less than 10% and 20 GiB free, or 3% and 5 GiB for critical. An item for a drive that is unplugged or locked is removed, not shown as resolved. |
 | CPU running hot | The CPU temperature reading stays at 90 °C or more for one minute. |
 | Battery low | 20% or less while on battery. 10% is critical. |
 | AI limit | A limit is reached, is forecast to run out before it resets, or is 90% used. Offline readings and readings older than 10 minutes are ignored. |
@@ -178,6 +178,7 @@ GPU/NPU readings depend on the Windows version, hardware and driver. No extra mo
 - **FANS**, directly below **TEMP**, lists each available Windows tachometer or adapter fan reading by name and RPM. The icon spins for positive RPM unless Windows animations are off. A measured `0 RPM` stays visible with a still icon; if nothing reports live RPM, the section is hidden. Many CPU and case fans do not expose live speed to Windows.
 - Adapter temperature and **relative power percentage** appear only when supported. Relative power is not watts. Adapter sensor queries use physical node 0 on linked adapters.
 - CPU temperature is the hottest available ACPI thermal zone, not necessarily the CPU package. SSD temperature is currently unimplemented and remains `N/A`; running as administrator does not enable it.
+- Each ready fixed drive gets a row with its free space and a usage bar that turns yellow at 75% full and red at 90%. The system drive comes first and is the only one with read and write rates, which count that volume only. Other drives are checked every 10 seconds in the background, so a newly attached disk that Windows reports as fixed appears within that time and a slow disk cannot hold up the other readings. Drives that are not ready, such as a locked BitLocker drive, and `subst` letters, which repeat the drive they point into, are not shown. Network, removable and optical drives are not shown either, because an offline share or empty slot can stall a read.
 - Compressed memory is the size of the Windows Memory Compression store. Commit is the commit charge against its limit (RAM plus page files). Page file use is read every 30 seconds.
 - The battery ring and **BAT** section appear only when Windows reports a battery. Charge and time left come from Windows power status; power draw, health (full-charge against design capacity) and cycle count come from battery firmware and are omitted when it does not report them. A low charge turns yellow, then red, only while on battery.
 - **Today** counts bytes on the connection shown under **NET**, from the first sample after DeskWeave starts. Traffic while DeskWeave is not running is not counted.
@@ -206,14 +207,14 @@ dotnet test .\DeskWeave.slnx --configuration Release --no-build
 
 The tray is the interactive surface; `WidgetHost` owns shared data loops and `WidgetSet` owns each screen's windows. Keep provider parsing in Core and Windows-specific work in the WPF project.
 
-To reproduce the portable build from the [v0.7.0 source](https://github.com/kasuken/DeskWeave/tree/v0.7.0), use .NET SDK 11.0.101 on Windows x64:
+To reproduce the portable build from the [v0.7.1 source](https://github.com/kasuken/DeskWeave/tree/v0.7.1), use .NET SDK 11.0.101 on Windows x64:
 
 ```powershell
-dotnet publish .\src\DeskWeave\DeskWeave.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false --output .\artifacts\DeskWeave-0.7.0-win-x64
-Copy-Item .\README.md, .\CHANGELOG.md -Destination .\artifacts\DeskWeave-0.7.0-win-x64
-New-Item -ItemType Directory -Path .\artifacts\DeskWeave-0.7.0-win-x64\docs -Force
-Copy-Item .\docs\agent-activity.md -Destination .\artifacts\DeskWeave-0.7.0-win-x64\docs
-Compress-Archive -Path .\artifacts\DeskWeave-0.7.0-win-x64 -DestinationPath .\artifacts\DeskWeave-0.7.0-win-x64.zip
+dotnet publish .\src\DeskWeave\DeskWeave.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false --output .\artifacts\DeskWeave-0.7.1-win-x64
+Copy-Item .\README.md, .\CHANGELOG.md -Destination .\artifacts\DeskWeave-0.7.1-win-x64
+New-Item -ItemType Directory -Path .\artifacts\DeskWeave-0.7.1-win-x64\docs -Force
+Copy-Item .\docs\agent-activity.md -Destination .\artifacts\DeskWeave-0.7.1-win-x64\docs
+Compress-Archive -Path .\artifacts\DeskWeave-0.7.1-win-x64 -DestinationPath .\artifacts\DeskWeave-0.7.1-win-x64.zip
 ```
 
 `--self-contained true` includes the .NET runtime in the publish folder. Package the entire folder in the release ZIP, not just `DeskWeave.exe`.

@@ -127,6 +127,59 @@ public class SystemMonitorWidgetTests(WpfFixture fixture)
     }
 
     [Fact]
+    public void Update_ListsEveryDriveWithRatesOnlyForTheWindowsDriveAndReusesRows()
+    {
+        fixture.Run(() =>
+        {
+            var widget = new SystemMonitorWidget();
+            var window = new Window
+            {
+                Content = widget, SizeToContent = SizeToContent.WidthAndHeight,
+                Left = -32000, Top = -32000, ShowActivated = false, ShowInTaskbar = false,
+            };
+            try
+            {
+                window.Show();
+                var system = new DiskSample("C:", 1000L << 30, 360L << 30, 640L << 30, 36, 2048, 1_048_576) { IsSystem = true };
+                var data = new DiskSample("D:", 1000L << 30, 920L << 30, 80L << 30, 92, null, null);
+                var sample = new SystemSample(10, 8, null, system, null, null, new(false, "", "", "", "", null, null), [])
+                {
+                    Drives = [system, data],
+                };
+
+                widget.Update(sample);
+                FlushLayout();
+
+                var rows = widget.DriveRows.Children.Cast<DriveRow>().ToArray();
+                Assert.Equal(
+                    [
+                        ("C:", "640 GB free of 1000 GB", "36%", 36.0, "R 2.0 KB/s   W 1.0 MB/s", true),
+                        ("D:", "80.0 GB free of 1000 GB", "92%", 92.0, "", false),
+                    ],
+                    rows.Select(row => (row.DriveName.Text, row.Detail.Text, row.Percent.Text, row.Usage.Value, row.Io.Text,
+                        row.Io.IsVisible)));
+                Assert.Same(Application.Current.FindResource("MagentaBrush"), rows[0].Usage.Foreground);
+                Assert.Same(Application.Current.FindResource("RedBrush"), rows[1].Usage.Foreground);
+                Assert.False(widget.DrivesUnavailable.IsVisible);
+                Assert.Equal("C:", widget.DiskRing.Label);
+
+                widget.Update(sample with { Drives = [system with { ReadRate = 0 }] });
+                FlushLayout();
+                Assert.Same(rows[0], Assert.Single(widget.DriveRows.Children));
+                Assert.Equal("R 0 B/s   W 1.0 MB/s", rows[0].Io.Text);
+
+                widget.Update(sample with { Disk = null, Drives = [] });
+                FlushLayout();
+                Assert.Empty(widget.DriveRows.Children);
+                Assert.True(widget.DrivesUnavailable.IsVisible);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+    [Fact]
     public void RingGauge_ArcRunsClockwiseFromTheTop()
     {
         fixture.Run(() =>

@@ -54,17 +54,15 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Disk -->
-            <Grid Margin="0,0,0,10">
+            <!-- Drives -->
+            <StackPanel x:Name="DriveRows" Margin="0,0,0,2" />
+            <Grid x:Name="DrivesUnavailable" Margin="0,0,0,10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="52" />
                     <ColumnDefinition />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="DiskLabel" Style="{StaticResource Label}" VerticalAlignment="Top" Text="DISK" />
-                <StackPanel Grid.Column="1">
-                    <TextBlock x:Name="DiskDetail" Style="{StaticResource Value}" TextWrapping="Wrap" Text="N/A" />
-                    <TextBlock x:Name="DiskIo" Style="{StaticResource Label}" Margin="0,2,0,0" Text="R N/A   W N/A" />
-                </StackPanel>
+                <TextBlock Style="{StaticResource Label}" Text="DISK" />
+                <TextBlock Grid.Column="1" Style="{StaticResource Value}" Text="N/A" />
             </Grid>
 
             <!-- Battery -->

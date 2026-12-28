@@ -30,14 +30,15 @@ public sealed record MachineReading(
     int LogicalProcessors,
     double? MemoryPercent,
     double? CommitPercent,
-    string? DiskName,
-    long? DiskFree,
-    long? DiskTotal,
+    IReadOnlyList<DriveSpace> Drives,
     double? CpuTemperature,
     double? BatteryPercent,
     bool OnBattery,
     TimeSpan? BatteryRemaining,
     IReadOnlyList<ProcessReading> Processes);
+
+/// <summary>Free and total bytes of one drive, such as "D:". <see cref="IsSystem"/> marks the Windows drive.</summary>
+public sealed record DriveSpace(string Name, long Free, long Total, bool IsSystem);
 
 public sealed record IdleServer(string Project, IReadOnlyList<int> Ports, TimeSpan IdleFor);
 
@@ -68,6 +69,8 @@ public sealed class InsightEngine
     public const long DiskLowBytes = 5L * 1024 * 1024 * 1024;
     public const double DiskCriticalPercent = 3;
     public const long DiskCriticalBytes = 1L * 1024 * 1024 * 1024;
+    public const long DataDiskLowBytes = 20L * 1024 * 1024 * 1024;
+    public const long DataDiskCriticalBytes = 5L * 1024 * 1024 * 1024;
     public const double HotCelsius = 90;
     public const double BatteryLowPercent = 20;
     public const double BatteryCriticalPercent = 10;
@@ -235,18 +238,7 @@ public sealed class InsightEngine
                 $"{Number(commit)}% of the commit limit · apps may fail to allocate memory");
         }
 
-        if (reading.DiskFree is { } free && reading.DiskTotal is > 0 and { } total && free >= 0)
-        {
-            var percent = 100.0 * free / total;
-            if (percent < DiskLowPercent || free < DiskLowBytes)
-            {
-                var name = string.IsNullOrEmpty(reading.DiskName) ? "System drive" : reading.DiskName;
-                Touch(seen, $"disk:{name}", now, TimeSpan.Zero).Set(
-                    percent < DiskCriticalPercent || free < DiskCriticalBytes ? InsightSeverity.Critical : InsightSeverity.Warning,
-                    $"{name} is almost full",
-                    $"{Formatting.Bytes(free)} free ({Number(percent)}%)");
-            }
-        }
+        ObserveDrives(reading, seen);
 
         if (reading.CpuTemperature is { } celsius && celsius >= HotCelsius)
         {
@@ -260,6 +252,46 @@ public sealed class InsightEngine
                 battery <= BatteryCriticalPercent ? InsightSeverity.Critical : InsightSeverity.Warning,
                 $"Battery at {Number(battery)}%",
                 reading.BatteryRemaining is { } left ? $"About {Formatting.Duration(left)} left · plug in soon" : "Plug in soon");
+        }
+    }
+
+    private void ObserveDrives(MachineReading reading, HashSet<string> seen)
+    {
+        var listed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var drive in reading.Drives)
+        {
+            if (drive.Total <= 0 || drive.Free < 0)
+            {
+                continue;
+            }
+
+            var name = string.IsNullOrEmpty(drive.Name) ? "System drive" : drive.Name;
+            var key = $"disk:{name}";
+            listed.Add(key);
+
+            // Windows needs gigabytes free on its own drive for updates and paging, so either limit counts there.
+            // Another drive must be low on both, so a small drive is not flagged for a few gigabytes and a large
+            // archive drive kept nearly full on purpose does not hold a slot forever.
+            var percent = 100.0 * drive.Free / drive.Total;
+            var (low, critical) = drive.IsSystem
+                ? (percent < DiskLowPercent || drive.Free < DiskLowBytes,
+                    percent < DiskCriticalPercent || drive.Free < DiskCriticalBytes)
+                : (percent < DiskLowPercent && drive.Free < DataDiskLowBytes,
+                    percent < DiskCriticalPercent && drive.Free < DataDiskCriticalBytes);
+            if (low)
+            {
+                Touch(seen, key, reading.At, TimeSpan.Zero).Set(
+                    critical ? InsightSeverity.Critical : InsightSeverity.Warning,
+                    $"{name} is almost full",
+                    $"{Formatting.Bytes(drive.Free)} free ({Number(percent)}%)");
+            }
+        }
+
+        // An unplugged or locked drive has not been freed, so its item is dropped rather than shown as resolved.
+        foreach (var key in _conditions.Keys.Concat(_resolved.Keys)
+                     .Where(key => key.StartsWith("disk:", StringComparison.Ordinal) && !listed.Contains(key)).ToArray())
+        {
+            Forget(key);
         }
     }
 

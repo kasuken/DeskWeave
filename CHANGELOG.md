@@ -2,6 +2,17 @@
 
 All notable changes to DeskWeave are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning.
 
+## [0.7.1] - 2026-12-28
+
+### Added
+
+- **All drives** - The system panel lists every ready fixed drive with its free space and a usage bar, system drive first. Read and write rates are shown for the system drive only. Network, removable and optical drives, drives that are not ready and `subst` letters are not shown.
+
+### Changed
+
+- **Worth a look** - Warns about any nearly full fixed drive, not only the system drive. The system drive keeps its limits; another drive must have less than 10% and less than 20 GiB free, or 3% and 5 GiB for critical, so a large drive kept nearly full on purpose stays quiet.
+- **Disk rates** - The system drive's read and write rates count only that volume, not other partitions on the same physical disk.
+
 ## [0.7.0] - 2026-12-28
 
 ### Added

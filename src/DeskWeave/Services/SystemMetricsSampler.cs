@@ -29,7 +29,11 @@ public sealed record MemorySample(long Used, long Total, double Percent)
         : null;
 }
 
-public sealed record DiskSample(string Path, long Total, long Used, long Available, double Percent, double? ReadRate, double? WriteRate);
+/// <summary>Space on one drive. Read and write rates are only measured for the Windows drive.</summary>
+public sealed record DiskSample(string Path, long Total, long Used, long Available, double Percent, double? ReadRate, double? WriteRate)
+{
+    public bool IsSystem { get; init; }
+}
 
 public sealed record FanSample(string Name, double Rpm);
 
@@ -60,6 +64,10 @@ public sealed record SystemSample(
 {
     public IReadOnlyList<ProcessUsage> Processes { get; init; } = [];
     public IReadOnlyList<FanSample> SystemFans { get; init; } = [];
+
+    /// <summary>Every ready fixed drive, starting with the Windows drive (<see cref="Disk"/>), then by letter.</summary>
+    public IReadOnlyList<DiskSample> Drives { get; init; } = [];
+
     public BatteryReading? Battery { get; init; }
 
     /// <summary>Today's transfer total, added by the host when network history is recorded.</summary>
@@ -80,6 +88,10 @@ public sealed partial class SystemMetricsSampler : IDisposable
     private readonly AcceleratorSampler _accelerators = new();
     private readonly ProcessMetricsSampler _processes = new();
     private readonly BatterySampler _battery = new();
+    private static readonly TimeSpan DriveScanInterval = TimeSpan.FromSeconds(10);
+    private IReadOnlyList<DiskSample> _otherDrives = [];
+    private Task<IReadOnlyList<DiskSample>>? _driveScan;
+    private TimeSpan _nextDriveScan;
 
     private CpuTimes? _previousCpu;
     private (long Received, long Sent)? _previousNetwork;
@@ -89,6 +101,7 @@ public sealed partial class SystemMetricsSampler : IDisposable
     private PerformanceCounter? _diskRead;
     private PerformanceCounter? _diskWrite;
     private bool _diskPrimed;
+    private bool _diskCountersFailing;
     private List<PerformanceCounter> _thermalZones = [];
     private bool _sensorsOpened;
     private TimeSpan _nextTachometerProbe;
@@ -118,10 +131,12 @@ public sealed partial class SystemMetricsSampler : IDisposable
 
         var accelerators = _accelerators.Sample();
         var processes = _processes.Sample(_accelerators.ProcessUtilization, _accelerators.ProcessUtilizationAvailable);
-        return new SystemSample(cpu, Environment.ProcessorCount, ReadMemory(now, processes), ReadDisk(), ReadCpuTemperature(),
+        var disk = ReadDisk();
+        return new SystemSample(cpu, Environment.ProcessorCount, ReadMemory(now, processes), disk, ReadCpuTemperature(),
             null, network, accelerators)
         {
             Processes = processes,
+            Drives = disk is null ? ReadOtherDrives(now) : [disk, .. ReadOtherDrives(now)],
             SystemFans = ReadSystemFans(now),
             Battery = _battery.Sample(now),
         };
@@ -229,22 +244,15 @@ public sealed partial class SystemMetricsSampler : IDisposable
 
     private DiskSample? ReadDisk()
     {
-        try
+        if (ReadSpace(_diskPath) is not { } disk)
         {
-            var drive = new DriveInfo(_diskPath);
-            if (!drive.IsReady)
-            {
-                return null;
-            }
+            return null;
+        }
 
-            var total = drive.TotalSize;
-            var used = total - drive.TotalFreeSpace;
-            var available = drive.AvailableFreeSpace;
-            var denominator = used + available;
-            var percent = denominator > 0 ? Math.Round(100.0 * used / denominator, 1) : 0;
-
-            double? read = null, write = null;
-            if (_diskRead is not null && _diskWrite is not null)
+        double? read = null, write = null;
+        if (_diskRead is not null && _diskWrite is not null)
+        {
+            try
             {
                 // Rate counters need two samples; the first reading is always zero.
                 var r = _diskRead.NextValue();
@@ -256,9 +264,113 @@ public sealed partial class SystemMetricsSampler : IDisposable
                 }
 
                 _diskPrimed = true;
+                _diskCountersFailing = false;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Rates stay unknown while the counters fail; the drive's space is still reported.
+                if (!_diskCountersFailing)
+                {
+                    Trace.TraceWarning("Disk I/O counters unavailable: {0}", ex.Message);
+                }
+
+                _diskCountersFailing = true;
+            }
+        }
+
+        return disk with { ReadRate = read, WriteRate = write, IsSystem = true };
+    }
+
+    /// <summary>
+    /// Fixed drives other than the Windows drive. They are rescanned every 10 seconds in the background, so a slow or
+    /// hung disk delays only its own row; until a scan finishes, the previous list is shown.
+    /// </summary>
+    private IReadOnlyList<DiskSample> ReadOtherDrives(TimeSpan now)
+    {
+        if (_driveScan is { IsCompleted: true } finished)
+        {
+            if (finished.IsCompletedSuccessfully)
+            {
+                _otherDrives = finished.Result;
+            }
+            else
+            {
+                Trace.TraceWarning("Drive scan failed: {0}", finished.Exception?.GetBaseException().Message);
             }
 
-            return new DiskSample(_diskPath.TrimEnd('\\'), total, used, available, percent, read, write);
+            _driveScan = null;
+        }
+
+        if (_driveScan is null && now >= _nextDriveScan)
+        {
+            _nextDriveScan = now + DriveScanInterval;
+            var systemRoot = _diskPath;
+            _driveScan = Task.Run(() => ScanOtherDrives(systemRoot));
+        }
+
+        return _otherDrives;
+    }
+
+    private static IReadOnlyList<DiskSample> ScanOtherDrives(string systemRoot)
+    {
+        (string Root, DriveType Type)[] drives;
+        try
+        {
+            drives = [.. DriveInfo.GetDrives().Select(drive => (drive.Name, drive.DriveType))];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Drive list unavailable: {0}", ex.Message);
+            return [];
+        }
+
+        return [.. OtherFixedRoots(drives, systemRoot, IsSubstitutedDrive).Select(ReadSpace).OfType<DiskSample>()];
+    }
+
+    /// <summary>
+    /// Roots of fixed drives other than <paramref name="systemRoot"/>, in letter order. Network, removable and optical
+    /// drives are skipped because an offline share or empty slot can stall a read, and <c>subst</c> letters are skipped
+    /// because they repeat the drive they point into.
+    /// </summary>
+    internal static IReadOnlyList<string> OtherFixedRoots(
+        IEnumerable<(string Root, DriveType Type)> drives, string systemRoot, Func<string, bool> isSubstitute) =>
+        [.. drives
+            .Where(drive => drive.Type == DriveType.Fixed
+                            && !string.Equals(drive.Root, systemRoot, StringComparison.OrdinalIgnoreCase))
+            .Select(drive => drive.Root)
+            .Where(root => !isSubstitute(root))
+            .Order(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>True for a letter created with <c>subst</c>, whose DOS device points at a folder rather than a volume.</summary>
+    private static unsafe bool IsSubstitutedDrive(string root)
+    {
+        Span<char> target = stackalloc char[1024];
+        uint length;
+        fixed (char* buffer = target)
+        {
+            length = QueryDosDevice(root.TrimEnd('\\'), buffer, (uint)target.Length);
+        }
+
+        return length > 0 && target.StartsWith(@"\??\", StringComparison.Ordinal);
+    }
+
+    /// <summary>Null when the drive is not ready or cannot be read, such as a locked BitLocker volume.</summary>
+    private static DiskSample? ReadSpace(string root)
+    {
+        try
+        {
+            var drive = new DriveInfo(root);
+            if (!drive.IsReady || drive.TotalSize <= 0)
+            {
+                return null;
+            }
+
+            var total = drive.TotalSize;
+            var used = total - drive.TotalFreeSpace;
+            var available = drive.AvailableFreeSpace;
+            var denominator = used + available;
+            var percent = denominator > 0 ? Math.Round(100.0 * used / denominator, 1) : 0;
+            return new DiskSample(root.TrimEnd('\\'), total, used, available, percent, null, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
@@ -293,11 +405,19 @@ public sealed partial class SystemMetricsSampler : IDisposable
         DisposeSensors();
         try
         {
+            // LogicalDisk counts only the Windows volume; PhysicalDisk would add other partitions on the same disk,
+            // which have their own rows.
             var drive = _diskPath.TrimEnd('\\');
-            var instance = new PerformanceCounterCategory("PhysicalDisk").GetInstanceNames()
-                .FirstOrDefault(name => name.Split(' ').Contains(drive, StringComparer.OrdinalIgnoreCase)) ?? "_Total";
-            _diskRead = new PerformanceCounter("PhysicalDisk", "Disk Read Bytes/sec", instance, readOnly: true);
-            _diskWrite = new PerformanceCounter("PhysicalDisk", "Disk Write Bytes/sec", instance, readOnly: true);
+            if (new PerformanceCounterCategory("LogicalDisk").InstanceExists(drive))
+            {
+                _diskRead = new PerformanceCounter("LogicalDisk", "Disk Read Bytes/sec", drive, readOnly: true);
+                _diskWrite = new PerformanceCounter("LogicalDisk", "Disk Write Bytes/sec", drive, readOnly: true);
+            }
+            else
+            {
+                _diskRead = _diskWrite = null;
+            }
+
             _diskPrimed = false;
         }
         catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)

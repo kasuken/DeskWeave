@@ -33,17 +33,15 @@ public partial class SystemMonitorWidget : UserControl
 
         if (sample.Disk is { } disk)
         {
-            DiskLabel.Text = disk.Path;
             DiskRing.Label = disk.Path.TrimEnd('\\');
             DiskRing.Update(disk.Percent, LoadBrush(disk.Percent, "MagentaBrush"));
-            DiskDetail.Text = $"{Formatting.Bytes(disk.Available)} free of {Formatting.Bytes(disk.Total)}";
-            DiskIo.Text = $"R {Formatting.Rate(disk.ReadRate)}   W {Formatting.Rate(disk.WriteRate)}";
         }
         else
         {
             DiskRing.Update(null, Brush("MagentaBrush"));
-            DiskDetail.Text = DiskIo.Text = Formatting.Unavailable;
         }
+
+        UpdateDrives(sample.Drives);
 
         UpdateBattery(sample.Battery);
 
@@ -70,6 +68,20 @@ public partial class SystemMonitorWidget : UserControl
     }
 
     public sealed record AcceleratorCard(string Name, string Kind, IReadOnlyList<AcceleratorRow> Rows);
+
+    /// <summary>Updates rows in place, like the fans, so the panel is not rebuilt every sample.</summary>
+    private void UpdateDrives(IReadOnlyList<DiskSample> drives)
+    {
+        var rows = DriveRows.Children;
+        for (var index = 0; index < drives.Count; index++)
+        {
+            if (index == rows.Count) rows.Add(new DriveRow());
+            ((DriveRow)rows[index]).Update(drives[index], LoadBrush(drives[index].Percent, "MagentaBrush"));
+        }
+
+        if (drives.Count < rows.Count) rows.RemoveRange(drives.Count, rows.Count - drives.Count);
+        DrivesUnavailable.Visibility = drives.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void UpdateFans(IEnumerable<FanSample> fans)
     {

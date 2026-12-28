@@ -134,6 +134,9 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
 
+    [LibraryImport("kernel32.dll", EntryPoint = "QueryDosDeviceW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    internal static unsafe partial uint QueryDosDevice(string deviceName, char* targetPath, uint max);
+
     internal const uint CRED_TYPE_GENERIC = 1;
 
     [StructLayout(LayoutKind.Sequential)]

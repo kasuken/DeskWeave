@@ -6,6 +6,7 @@ namespace DeskWeave.Core.Tests;
 public class InsightEngineTests
 {
     private const long MiB = 1024 * 1024;
+    private const long GiB = 1024 * MiB;
     private static readonly DateTimeOffset Start = new(2026, 12, 28, 9, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -88,7 +89,7 @@ public class InsightEngineTests
                 [new QuotaLimit("5h", 92, Start.AddHours(2), Identity: "primary")], null, Start),
         ], null);
 
-        engine.Observe(Reading(Start) with { DiskName = "C:", DiskFree = 512 * MiB, DiskTotal = 500L * 1024 * MiB });
+        engine.Observe(Reading(Start) with { Drives = [new("C:", 512 * MiB, 500L * 1024 * MiB, true)] });
 
         Assert.Equal(
             [
@@ -96,6 +97,66 @@ public class InsightEngineTests
                 (InsightSeverity.Warning, "Codex 5h is 92% used", "Resets in 2h 0m"),
             ],
             engine.Current().Select(insight => (insight.Severity, insight.Title, insight.Detail)));
+    }
+
+    [Theory]
+    [InlineData(4 * 1024, 40 * 1024, true, InsightSeverity.Warning)] // Exactly 10%, but under 5 GiB.
+    [InlineData(900, 20 * 1024, true, InsightSeverity.Critical)] // 4.4%, but under 1 GiB.
+    [InlineData(15 * 1024, 500 * 1024, true, InsightSeverity.Warning)] // Exactly 3%.
+    [InlineData(50 * 1024, 500 * 1024, true, null)] // Exactly 10% and plenty of space.
+    [InlineData(9 * 1024, 100 * 1024, false, InsightSeverity.Warning)]
+    [InlineData(10 * 1024, 100 * 1024, false, null)] // Exactly 10%.
+    [InlineData(3 * 1024, 100 * 1024, false, InsightSeverity.Warning)] // Exactly 3%.
+    [InlineData(2 * 1024, 100 * 1024, false, InsightSeverity.Critical)]
+    [InlineData(10 * 1024, 4000 * 1024, false, InsightSeverity.Warning)] // 0.25%, but 5 GiB or more is not critical.
+    [InlineData(300 * 1024, 4000 * 1024, false, null)] // 7.5% of a large drive is still 300 GiB.
+    [InlineData(1 * 1024, 8 * 1024, false, null)] // 12.5% of a small drive.
+    public void Observe_DriveSpace_WarnsAtTheDocumentedLimits(long freeMiB, long totalMiB, bool isSystem,
+        InsightSeverity? expected)
+    {
+        var engine = new InsightEngine();
+
+        engine.Observe(Reading(Start) with { Drives = [new("X:", freeMiB * MiB, totalMiB * MiB, isSystem)] });
+
+        Assert.Equal(expected, engine.Current().SingleOrDefault()?.Severity);
+    }
+
+    [Fact]
+    public void Observe_SeveralDrives_ReportsEachLowDriveSeparately()
+    {
+        var engine = new InsightEngine();
+
+        engine.Observe(Reading(Start) with
+        {
+            Drives =
+            [
+                new("C:", 200 * GiB, 500 * GiB, true),
+                new("D:", 12 * GiB, 200 * GiB, false),
+                new("E:", 300 * GiB, 4000 * GiB, false),
+                new("F:", 4 * GiB, 200 * GiB, false),
+            ],
+        });
+
+        Assert.Equal(
+            [
+                (InsightSeverity.Critical, "F: is almost full", "4.0 GB free (2%)"),
+                (InsightSeverity.Warning, "D: is almost full", "12.0 GB free (6%)"),
+            ],
+            engine.Current().Select(insight => (insight.Severity, insight.Title, insight.Detail)));
+    }
+
+    [Fact]
+    public void Observe_DriveNoLongerListed_DropsItsItemInsteadOfResolvingIt()
+    {
+        var engine = new InsightEngine();
+        var system = Reading(Start).Drives[0];
+        engine.Observe(Reading(Start) with { Drives = [system, new("E:", 1 * GiB, 100 * GiB, false)] });
+        Assert.Equal("E: is almost full", Assert.Single(engine.Current()).Title);
+
+        engine.Observe(Reading(Start.AddSeconds(2)));
+        engine.Observe(Reading(Start.AddMinutes(1)));
+
+        Assert.Empty(engine.Current());
     }
 
     [Fact]
@@ -175,5 +236,5 @@ public class InsightEngineTests
         engine.Observe(Reading(at) with { Processes = processes });
 
     private static MachineReading Reading(DateTimeOffset at) =>
-        new(at, 4, 40, 50, "C:", 200L * 1024 * MiB, 500L * 1024 * MiB, 50, null, false, null, []);
+        new(at, 4, 40, 50, [new DriveSpace("C:", 200L * 1024 * MiB, 500L * 1024 * MiB, true)], 50, null, false, null, []);
 }
