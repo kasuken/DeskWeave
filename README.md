@@ -11,7 +11,8 @@ AI subscription quotas. Machine health. Service status. World time. Native Windo
 ## Less tab-switching. More context.
 
 - **See your AI headroom.** Recognized paid Claude, Codex, GitHub Copilot and Antigravity plans, with available usage meters and reset times.
-- **Know what your machine is doing.** CPU history, RAM, top processes by CPU/memory/GPU, system-drive space and I/O, network rates, and GPU/NPU telemetry where Windows exposes it.
+- **Know what your machine is doing.** Ring gauges for CPU, RAM, system drive and battery, CPU history, compressed memory, commit and page file, top processes by CPU/memory/GPU, drive I/O, network rates with today's totals, and GPU/NPU telemetry where Windows exposes it.
+- **Catch what needs a look.** A short list of conditions that have lasted long enough to matter, local dev servers with their ports and idle time, and your last 24 hours of CPU by app.
 - **Check service health before debugging your setup.** Public GitHub, Claude and OpenAI status, affected components, active incidents and scheduled maintenance.
 - **Work across time zones.** Your local clock takes center stage, with eight cities on each side, UTC offsets and day-change markers.
 - **Put a spare screen to work.** Choose primary, secondary or both. Borderless, click-through panels stay above the wallpaper and behind your apps.
@@ -24,8 +25,8 @@ Built with **.NET 10 + WPF**, styled with the Neon Intrusion palette, and inspir
 
 Download the self-contained Windows x64 build from [GitHub Releases](https://github.com/kasuken/DeskWeave/releases/latest):
 
-1. Download [DeskWeave-0.6.1-win-x64.zip](https://github.com/kasuken/DeskWeave/releases/download/v0.6.1/DeskWeave-0.6.1-win-x64.zip) and [SHA256SUMS.txt](https://github.com/kasuken/DeskWeave/releases/download/v0.6.1/SHA256SUMS.txt).
-2. Compare `Get-FileHash .\DeskWeave-0.6.1-win-x64.zip -Algorithm SHA256` with the checksum file.
+1. Download [DeskWeave-0.7.0-win-x64.zip](https://github.com/kasuken/DeskWeave/releases/download/v0.7.0/DeskWeave-0.7.0-win-x64.zip) and [SHA256SUMS.txt](https://github.com/kasuken/DeskWeave/releases/download/v0.7.0/SHA256SUMS.txt).
+2. Compare `Get-FileHash .\DeskWeave-0.7.0-win-x64.zip -Algorithm SHA256` with the checksum file.
 3. Extract the **entire** ZIP to a stable, writable folder, then run `DeskWeave.exe` inside its folder. Keep the bundled files together.
 
 Requires a Windows 10/11 x64 desktop supported by .NET 10. The portable ZIP includes the runtime; no SDK or runtime installation and no administrator access are needed. Linux and macOS cannot run the WPF app. Provider CLIs and paid accounts are optional; the other widgets work without them.
@@ -60,9 +61,9 @@ Right-click the tray icon to select a screen:
 
 Screen selection survives restarts. Disconnecting the selected secondary temporarily moves its widgets to the primary; reconnecting restores the saved choice. With more than two monitors, DeskWeave uses the primary and the leftmost non-primary display, breaking ties by top edge, then device name.
 
-Double-click the icon to show/hide widgets. The menu also provides **Show widgets**, **Refresh layout**, **Start with Windows** and **Exit**. Startup registration writes only a per-user Windows Run entry pointing to the current executable; keep that build in a stable location if you enable it.
+Double-click the icon to show/hide widgets. The menu also provides **Show widgets**, **Refresh layout**, **Start with Windows**, **Panels** and **Exit**. Startup registration writes only a per-user Windows Run entry pointing to the current executable; keep that build in a stable location if you enable it.
 
-Each screen uses its own DPI and work area. Layout updates when resolution, scaling, taskbar or connected displays change. Clocks wrap or stack on narrower screens; the system monitor and Top Processes scale together to keep their widths aligned above the clock, with Top Processes below the monitor when space allows. Service status may move beside the monitor, and panels hide when space is insufficient.
+Each screen uses its own DPI and work area. Layout updates when resolution, scaling, taskbar or connected displays change. Clocks wrap or stack on narrower screens; the system monitor and Top Processes scale together to keep their widths aligned above the clock, with Top Processes below the monitor when space allows. Service status may move beside the monitor. **Worth a look**, **Dev servers** and **Last 24 hours** fill the left side column by column after AI subscriptions and agent activity. Panels hide when space is insufficient.
 
 ## Service status
 
@@ -110,6 +111,27 @@ Enable **Agent activity > Enable Claude Code hooks** in the tray and follow the 
 
 This uses documented Claude Code hooks, not process/CPU guesses or private conversations. Other tools and generic blocked-work detection are not supported by this first adapter. No new event for two minutes means unknown/disconnected, even for legitimate long-running work. Finished turns remain for 10 minutes; they do not prove project success. All ingestion is shared across monitors, disabled initially, and read-only; workspace navigation and configuration stay in the tray.
 
+## Worth a look, dev servers and the last 24 hours
+
+These three panels are on by default. Turn each one off or on again from **Panels** in the tray; the choice persists. Hiding **Dev servers** stops its port checks, and hiding **Last 24 hours** pauses recording; saved history is kept.
+
+**Worth a look** lists up to four conditions, most severe first, with how long each has lasted. A condition must hold for a while before it appears, and a dip shorter than 30 seconds does not restart its timer. Resolved items stay dimmed for 15 minutes.
+
+| Condition | Appears when |
+| --- | --- |
+| App keeps a CPU core busy | One process stays at or above 90% of one logical processor for 10 minutes. |
+| App memory keeps growing | One process grows by at least 512 MiB and 25% over 15-30 minutes, rising steadily and still near its peak. |
+| Memory or commit running low | RAM or commit charge stays at 90% or more for two minutes. RAM at 95% is critical. |
+| System drive almost full | Less than 10% or 5 GiB free. Less than 3% or 1 GiB is critical. |
+| CPU running hot | The CPU temperature reading stays at 90 °C or more for one minute. |
+| Battery low | 20% or less while on battery. 10% is critical. |
+| AI limit | A limit is reached, is forecast to run out before it resets, or is 90% used. Offline readings and readings older than 10 minutes are ignored. |
+| Dev server idle | A dev server has had no connections for an hour. |
+
+**Dev servers** appears when a recognized runtime, such as Node.js, Bun, Deno, Python, .NET, Java, Go, Rust builds, Docker, WSL or a local database, listens on a port from 1024 to 49151. It shows the inferred project name, ports, runtime and uptime, sorted with active servers first. A server with no connections for 30 minutes is shown dimmed as idle. **LAN** marks a server that accepts connections from other devices, not only from this PC. Ports are read every 10 seconds without administrator access.
+
+**Last 24 hours** appears once there is history. Each bar is one local hour of average CPU, colored by the app that used the most CPU in that hour; the three busiest apps of the day get their own colors and the rest share **Other**. Bars scale to the busiest hour. Empty hours mean DeskWeave was not running or the panel was off.
+
 ## Data, privacy and offline behavior
 
 Machine metrics and clocks are calculated locally. **DeskWeave is not offline-only:** it contacts the enabled public status feeds described above and contacts the quota endpoints above when credentials are available.
@@ -128,8 +150,13 @@ Local files live in `%LOCALAPPDATA%\DeskWeave`:
 | `ai-quota-history.json` | Display-safe provider, plan, limit, reset time, observation time and usage percentages; capped at 1,024 observations and 512 KiB. History is pruned to the last 60 minutes when loaded or refreshed. No credentials or account identifiers. |
 | `agent-activity-settings.json` | Opt-in integrations and optional user-chosen workspace alias/folder mappings. |
 | `agent-activity\` | Bounded local lifecycle metadata produced by configured hooks, without prompts, transcripts, code or credentials. See the [contract and retention rules](docs/agent-activity.md#local-snapshot-contract-v1). |
+| `panel-settings.json` | Optional panels you turned off. Prefer changing them through the tray. |
+| `network-usage.json` | Today's date and download and upload byte totals. Replaced on the next local day. |
+| `activity-history.json` | Up to 24 hourly CPU averages and peaks, each with the names of the five processes that used the most CPU. |
 
 Status and quota caches retain last-known data for up to **24 hours**. Offline readings are explicitly marked and gray, not presented as fresh. Without recent data, status reports unavailable and quota providers can disappear.
+
+To name a dev server's project, DeskWeave reads the listening process's executable path and command line once. The command line stays in memory and is never displayed, logged or saved; only the inferred project name and runtime are shown.
 
 > [!WARNING]
 > The system panel displays your network name and IP address. Review screenshots before sharing them, and never publish provider credential files or raw authentication responses.
@@ -151,6 +178,9 @@ GPU/NPU readings depend on the Windows version, hardware and driver. No extra mo
 - **FANS**, directly below **TEMP**, lists each available Windows tachometer or adapter fan reading by name and RPM. The icon spins for positive RPM unless Windows animations are off. A measured `0 RPM` stays visible with a still icon; if nothing reports live RPM, the section is hidden. Many CPU and case fans do not expose live speed to Windows.
 - Adapter temperature and **relative power percentage** appear only when supported. Relative power is not watts. Adapter sensor queries use physical node 0 on linked adapters.
 - CPU temperature is the hottest available ACPI thermal zone, not necessarily the CPU package. SSD temperature is currently unimplemented and remains `N/A`; running as administrator does not enable it.
+- Compressed memory is the size of the Windows Memory Compression store. Commit is the commit charge against its limit (RAM plus page files). Page file use is read every 30 seconds.
+- The battery ring and **BAT** section appear only when Windows reports a battery. Charge and time left come from Windows power status; power draw, health (full-charge against design capacity) and cycle count come from battery firmware and are omitted when it does not report them. A low charge turns yellow, then red, only while on battery.
+- **Today** counts bytes on the connection shown under **NET**, from the first sample after DeskWeave starts. Traffic while DeskWeave is not running is not counted.
 
 </details>
 
@@ -176,14 +206,14 @@ dotnet test .\DeskWeave.slnx --configuration Release --no-build
 
 The tray is the interactive surface; `WidgetHost` owns shared data loops and `WidgetSet` owns each screen's windows. Keep provider parsing in Core and Windows-specific work in the WPF project.
 
-To reproduce the portable build from the [v0.6.1 source](https://github.com/kasuken/DeskWeave/tree/v0.6.1), use .NET SDK 10.0.405 on Windows x64:
+To reproduce the portable build from the [v0.7.0 source](https://github.com/kasuken/DeskWeave/tree/v0.7.0), use .NET SDK 11.0.101 on Windows x64:
 
 ```powershell
-dotnet publish .\src\DeskWeave\DeskWeave.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false --output .\artifacts\DeskWeave-0.6.1-win-x64
-Copy-Item .\README.md, .\CHANGELOG.md -Destination .\artifacts\DeskWeave-0.6.1-win-x64
-New-Item -ItemType Directory -Path .\artifacts\DeskWeave-0.6.1-win-x64\docs -Force
-Copy-Item .\docs\agent-activity.md -Destination .\artifacts\DeskWeave-0.6.1-win-x64\docs
-Compress-Archive -Path .\artifacts\DeskWeave-0.6.1-win-x64 -DestinationPath .\artifacts\DeskWeave-0.6.1-win-x64.zip
+dotnet publish .\src\DeskWeave\DeskWeave.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false --output .\artifacts\DeskWeave-0.7.0-win-x64
+Copy-Item .\README.md, .\CHANGELOG.md -Destination .\artifacts\DeskWeave-0.7.0-win-x64
+New-Item -ItemType Directory -Path .\artifacts\DeskWeave-0.7.0-win-x64\docs -Force
+Copy-Item .\docs\agent-activity.md -Destination .\artifacts\DeskWeave-0.7.0-win-x64\docs
+Compress-Archive -Path .\artifacts\DeskWeave-0.7.0-win-x64 -DestinationPath .\artifacts\DeskWeave-0.7.0-win-x64.zip
 ```
 
 `--self-contained true` includes the .NET runtime in the publish folder. Package the entire folder in the release ZIP, not just `DeskWeave.exe`.

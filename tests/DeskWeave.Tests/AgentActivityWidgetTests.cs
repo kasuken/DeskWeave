@@ -3,7 +3,10 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using DeskWeave.Core.AgentActivity;
 using DeskWeave.Core.AiQuota;
+using DeskWeave.Core.DevServers;
 using DeskWeave.Core.Display;
+using DeskWeave.Core.History;
+using DeskWeave.Core.Insights;
 using DeskWeave.Desktop;
 using DeskWeave.Widgets;
 
@@ -63,7 +66,7 @@ public class AgentActivityWidgetTests(WpfFixture fixture)
     [InlineData(1920, 1080, 1)]
     [InlineData(1280, 720, 1)]
     [InlineData(1920, 1080, 1.5)]
-    public void Layout_AgentPanelDoesNotOverlapExistingPanels(int width, int height, double scale)
+    public void Layout_AgentAndOptionalPanelsDoNotOverlapExistingPanels(int width, int height, double scale)
     {
         fixture.Run(() =>
         {
@@ -82,17 +85,31 @@ public class AgentActivityWidgetTests(WpfFixture fixture)
                     new("copilot", "GitHub Copilot", "Pro",
                         [new("AI credits", 20, now.AddHours(5), Identity: "premium")], null, now),
                 ];
+                Insight[] insights = [new("disk", InsightSeverity.Warning, "C:\\ is almost full", "12 GB free of 953 GB", now.AddMinutes(-5))];
+                DevServer[] servers = [new(10, "web", "node", [5173], false, now.AddMinutes(-10), TimeSpan.Zero, false)];
+                var history = new ActivitySnapshot(Enumerable.Range(0, 24)
+                    .Select(hour => new HourSlot(now.AddHours(hour - 23), new HourActivity(20, 40, [new AppUsage("Code", 100)])))
+                    .ToArray());
                 foreach (var set in new[] { first, second })
                 {
                     set.Update(snapshot);
                     set.Update(quotas, false, now);
+                    set.Update(insights, now);
+                    set.Update(servers, now);
+                    set.Update(history);
                     set.Layout();
                 }
                 Application.Current.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                 first.Layout();
                 second.Layout();
                 var agentWindow = firstWindows.Single(window => window.Widget is AgentActivityWidget);
-                if (width == 1920 && scale == 1) Assert.True(agentWindow.IsVisible);
+                var optional = firstWindows.Where(window => window.Widget is InsightsWidget or DevServersWidget or ActivityHistoryWidget)
+                    .ToArray();
+                if (width == 1920 && scale == 1)
+                {
+                    Assert.True(agentWindow.IsVisible);
+                    Assert.All(optional, window => Assert.True(window.IsVisible, $"{window.Title} is hidden"));
+                }
                 var visible = firstWindows.Where(window => window.IsVisible).ToArray();
                 for (var index = 0; index < visible.Length; index++)
                 {
@@ -110,6 +127,10 @@ public class AgentActivityWidgetTests(WpfFixture fixture)
                     .Except(firstWindows).Single(window => window.Widget is AgentActivityWidget);
                 Assert.Equal(agentWindow.IsVisible, secondAgent.IsVisible);
                 Assert.Equal(agentWindow.MeasureScaled(), secondAgent.MeasureScaled());
+
+                first.HiddenPanels = new HashSet<string>(Panels.Optional);
+                first.Layout();
+                Assert.All(optional, window => Assert.False(window.IsVisible, $"{window.Title} is still shown"));
             }
             finally
             {

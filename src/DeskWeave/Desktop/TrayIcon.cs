@@ -48,6 +48,32 @@ public sealed class TrayIcon : IDisposable
             item.Click += (_, _) => _host.Mode = mode;
         }
 
+        var panelMenu = new Forms.ToolStripMenuItem("Panels");
+        var panelWarning = new Forms.ToolStripMenuItem { Enabled = false, Visible = false };
+        panelMenu.DropDownItems.Add(panelWarning);
+        (string Id, Forms.ToolStripMenuItem Item)[] panelItems =
+        [
+            (Panels.Insights, new Forms.ToolStripMenuItem("Worth a look")),
+            (Panels.DevServers, new Forms.ToolStripMenuItem("Dev servers")),
+            (Panels.ActivityHistory, new Forms.ToolStripMenuItem("Last 24 hours")),
+        ];
+        foreach (var (id, item) in panelItems)
+        {
+            item.Click += (_, _) =>
+            {
+                try
+                {
+                    _host.SetPanelEnabled(id, !_host.IsPanelEnabled(id));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Forms.MessageBox.Show($"Could not save panel settings: {ex.Message}",
+                        "DeskWeave", Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Error);
+                }
+            };
+            panelMenu.DropDownItems.Add(item);
+        }
+
         var statusMenu = new Forms.ToolStripMenuItem("Service status");
         var statusWarning = new Forms.ToolStripMenuItem { Enabled = false, Visible = false };
         var quotaHistoryWarning = new Forms.ToolStripMenuItem { Enabled = false, Visible = false };
@@ -134,6 +160,7 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add(toggle);
         menu.Items.Add("Refresh layout", null, (_, _) => _host.ScheduleLayout());
         menu.Items.Add(startup);
+        menu.Items.Add(panelMenu);
         menu.Items.Add(statusMenu);
         menu.Items.Add(agentMenu);
         menu.Items.Add(quotaHistoryWarning);
@@ -159,6 +186,12 @@ public sealed class TrayIcon : IDisposable
             {
                 item.Checked = _host.IsStatusEnabled(provider.Id);
             }
+            foreach (var (id, item) in panelItems)
+            {
+                item.Checked = _host.IsPanelEnabled(id);
+            }
+            panelWarning.Text = _host.PanelSettingsWarning ?? string.Empty;
+            panelWarning.Visible = _host.PanelSettingsWarning is not null;
             statusWarning.Text = _host.StatusSettingsWarning ?? string.Empty;
             statusWarning.Visible = _host.StatusSettingsWarning is not null;
             quotaHistoryWarning.Text = _host.QuotaHistoryWarning ?? string.Empty;

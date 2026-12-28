@@ -2,6 +2,23 @@
 
 All notable changes to DeskWeave are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning.
 
+## [0.7.0] - 2026-12-28
+
+### Added
+
+- **Worth a look** - A new panel lists conditions that have lasted long enough to matter: an app keeping a CPU core busy for 10 minutes, app memory that keeps growing, low memory or commit, a nearly full system drive, a hot CPU, a low battery, AI limits that are reached or forecast to run out before reset, and dev servers idle for an hour. Resolved items stay dimmed for 15 minutes.
+- **Dev servers** - A new panel shows local servers listening on ports 1024-49151, such as Node.js, .NET, Python, Docker and databases, with the inferred project, ports, uptime or idle time, and a LAN tag when other devices can connect.
+- **Last 24 hours** - A new panel shows average CPU for each hour, colored by the app that used the most CPU, and the busiest hour. History is recorded only while DeskWeave runs.
+- **Battery** - On laptops, the system panel shows charge, time left or time to full, power draw, battery health and cycle count when the firmware reports them.
+- **Network today** - The system panel shows today's download and upload totals for the active connection, kept across restarts and reset at local midnight.
+- **Memory detail** - The system panel shows compressed memory, commit charge and page file use.
+- **Panels menu** - Turn Worth a look, Dev servers and Last 24 hours on or off from the tray. The choice persists. Hiding Dev servers stops its port checks, and hiding Last 24 hours pauses recording.
+
+### Changed
+
+- **System panel** - CPU, RAM, system drive and battery use appear as ring gauges above the CPU history and detail lines.
+- **Layout** - Optional panels fill the left side column by column after AI subscriptions and agent activity, and hide when there is no room.
+
 ## [0.6.1] - 2026-12-17
 
 ### Fixed

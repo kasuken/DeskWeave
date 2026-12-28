@@ -34,4 +34,13 @@ public static class Formatting
 
     public static string Temperature(double? celsius) =>
         celsius is { } value ? value.ToString("0", CultureInfo.InvariantCulture) + "°C" : Unavailable;
+
+    /// <summary>Compact elapsed time: "&lt;1m", "14m", "2h 5m" or "3d 4h". Negative durations count as "&lt;1m".</summary>
+    public static string Duration(TimeSpan duration) => duration switch
+    {
+        { TotalMinutes: < 1 } => "<1m",
+        { TotalHours: < 1 } => $"{(int)duration.TotalMinutes}m",
+        { TotalDays: < 1 } => $"{(int)duration.TotalHours}h {duration.Minutes}m",
+        _ => $"{(int)duration.TotalDays}d {duration.Hours}h",
+    };
 }

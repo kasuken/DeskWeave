@@ -1,8 +1,11 @@
 using System.Windows.Interop;
 using DeskWeave.Core.AiQuota;
 using DeskWeave.Core.AgentActivity;
+using DeskWeave.Core.DevServers;
 using DeskWeave.Core.Display;
 using DeskWeave.Core.GitHubStatus;
+using DeskWeave.Core.History;
+using DeskWeave.Core.Insights;
 using DeskWeave.Services;
 using DeskWeave.Widgets;
 using static DeskWeave.Interop.NativeMethods;
@@ -24,12 +27,19 @@ internal sealed class WidgetSet
     private readonly WorldClockWidget _clock = new();
     private readonly AiQuotaWidget _quota = new();
     private readonly AgentActivityWidget _agents = new();
+    private readonly InsightsWidget _insights = new();
+    private readonly DevServersWidget _devServers = new();
+    private readonly ActivityHistoryWidget _history = new();
     private readonly DesktopWidgetWindow _monitorWindow;
     private readonly DesktopWidgetWindow _processesWindow;
     private readonly DesktopWidgetWindow _githubWindow;
     private readonly DesktopWidgetWindow _clockWindow;
     private readonly DesktopWidgetWindow _quotaWindow;
     private readonly DesktopWidgetWindow _agentsWindow;
+    private readonly DesktopWidgetWindow _insightsWindow;
+    private readonly DesktopWidgetWindow _devServersWindow;
+    private readonly DesktopWidgetWindow _historyWindow;
+    private IReadOnlySet<string> _hiddenPanels = new HashSet<string>();
 
     public WidgetSet(DisplayInfo display, Action layoutChanged)
     {
@@ -40,6 +50,9 @@ internal sealed class WidgetSet
         _clockWindow = new DesktopWidgetWindow(_clock, "World Clock");
         _quotaWindow = new DesktopWidgetWindow(_quota, "AI Subscriptions");
         _agentsWindow = new DesktopWidgetWindow(_agents, "Agent Activity");
+        _insightsWindow = new DesktopWidgetWindow(_insights, "Worth a Look");
+        _devServersWindow = new DesktopWidgetWindow(_devServers, "Dev Servers");
+        _historyWindow = new DesktopWidgetWindow(_history, "Last 24 Hours");
 
         foreach (var window in Windows)
         {
@@ -51,7 +64,15 @@ internal sealed class WidgetSet
     public DisplayInfo Display { get; set; }
 
     private IEnumerable<DesktopWidgetWindow> Windows =>
-        [_monitorWindow, _processesWindow, _githubWindow, _clockWindow, _quotaWindow, _agentsWindow];
+        [_monitorWindow, _processesWindow, _githubWindow, _clockWindow, _quotaWindow, _agentsWindow,
+            _insightsWindow, _devServersWindow, _historyWindow];
+
+    /// <summary>Optional panels (see <see cref="Panels"/>) the user turned off. Applies at the next layout.</summary>
+    public IReadOnlySet<string> HiddenPanels
+    {
+        get => _hiddenPanels;
+        set => _hiddenPanels = value ?? throw new ArgumentNullException(nameof(value));
+    }
 
     public void Update(SystemSample sample)
     {
@@ -61,6 +82,9 @@ internal sealed class WidgetSet
 
     public void Update(IReadOnlyList<ProviderStatusReading> readings) => _github.Update(readings);
     public void Update(AgentActivitySnapshot snapshot) => _agents.Update(snapshot);
+    public void Update(IReadOnlyList<Insight> insights, DateTimeOffset now) => _insights.Update(insights, now);
+    public void Update(IReadOnlyList<DevServer> servers, DateTimeOffset now) => _devServers.Update(servers, now);
+    public void Update(ActivitySnapshot snapshot) => _history.Update(snapshot);
 
     public void Update(
         IReadOnlyList<ProviderQuota> quotas,
@@ -88,6 +112,9 @@ internal sealed class WidgetSet
         _quotaWindow.Scale = scale;
         _agentsWindow.Scale = scale;
         _githubWindow.Scale = scale;
+        _insightsWindow.Scale = scale;
+        _devServersWindow.Scale = scale;
+        _historyWindow.Scale = scale;
 
         // World clock: bottom center, wrapping to fit the screen width.
         _clock.SetAvailableWidth((width - 2 * margin) / scale);
@@ -137,11 +164,15 @@ internal sealed class WidgetSet
         var leftBound = margin;
         var quotaSize = _quotaWindow.MeasureScaled();
         var quotaBottom = margin;
+
+        // Left columns from the screen edge inward; the optional panels fill them afterwards.
+        var columns = new List<Column>();
         if (_quota.HasProviders && margin + quotaSize.Height <= limit && margin + quotaSize.Width + gap <= monitorLeft)
         {
             Place(_quotaWindow, margin, margin);
             leftBound += quotaSize.Width + gap;
             quotaBottom += quotaSize.Height + gap;
+            columns.Add(new Column(margin, quotaSize.Width, quotaBottom));
         }
         else
         {
@@ -155,11 +186,20 @@ internal sealed class WidgetSet
         {
             Place(_agentsWindow, margin, quotaBottom);
             leftBound = Math.Max(leftBound, margin + agentsSize.Width + gap);
+            if (columns.Count == 0)
+            {
+                columns.Add(new Column(margin, agentsSize.Width, quotaBottom + agentsSize.Height + gap));
+            }
+            else
+            {
+                columns[0].Fill(agentsSize.Width, quotaBottom + agentsSize.Height + gap);
+            }
         }
         else if (_agents.HasSources && margin + agentsSize.Height <= limit
                  && leftBound + agentsSize.Width + gap <= monitorLeft)
         {
             Place(_agentsWindow, leftBound, margin);
+            columns.Add(new Column(leftBound, agentsSize.Width, margin + agentsSize.Height + gap));
             leftBound += agentsSize.Width + gap;
         }
         else
@@ -169,17 +209,80 @@ internal sealed class WidgetSet
 
         // GitHub status: below both right-side panels when tall enough, beside them on short wide screens.
         var githubSize = _githubWindow.MeasureScaled();
+        var rightBound = monitorLeft;
         if (processesBottom + gap + githubSize.Height <= limit)
         {
             Place(_githubWindow, width - margin - githubSize.Width, processesBottom + gap);
         }
         else if (margin + githubSize.Height <= limit && monitorLeft - gap - githubSize.Width >= leftBound)
         {
-            Place(_githubWindow, monitorLeft - gap - githubSize.Width, margin);
+            rightBound = monitorLeft - gap - githubSize.Width;
+            Place(_githubWindow, rightBound, margin);
         }
         else
         {
             _githubWindow.Hide();
+        }
+
+        // Optional panels, in priority order: each takes the first left column with room, never reaching the
+        // right-side panels or the clock.
+        PlaceInColumn(_insightsWindow, !_hiddenPanels.Contains(Panels.Insights), columns, margin, gap, rightBound, limit);
+        PlaceInColumn(_devServersWindow, !_hiddenPanels.Contains(Panels.DevServers) && _devServers.HasServers,
+            columns, margin, gap, rightBound, limit);
+        PlaceInColumn(_historyWindow, !_hiddenPanels.Contains(Panels.ActivityHistory) && _history.HasData,
+            columns, margin, gap, rightBound, limit);
+    }
+
+    /// <summary>
+    /// Places a panel at the top of the first column with room below its last panel, or in a new column after the last
+    /// one. The panel must end a gap before the next column (or the right-side panels) and above the clock.
+    /// </summary>
+    private void PlaceInColumn(
+        DesktopWidgetWindow window, bool wanted, List<Column> columns, double margin, double gap, double rightBound,
+        double limit)
+    {
+        if (wanted)
+        {
+            var size = window.MeasureScaled();
+            for (var index = 0; index <= columns.Count; index++)
+            {
+                var existing = index < columns.Count ? columns[index] : null;
+                var left = existing?.Left ?? (columns.Count == 0 ? margin : columns[^1].Left + columns[^1].Width + gap);
+                var top = existing?.Top ?? margin;
+                var right = index + 1 < columns.Count ? columns[index + 1].Left : rightBound;
+                if (left + size.Width + gap > right || top + size.Height > limit)
+                {
+                    continue;
+                }
+
+                Place(window, left, top);
+                if (existing is null)
+                {
+                    columns.Add(new Column(left, size.Width, top + size.Height + gap));
+                }
+                else
+                {
+                    existing.Fill(size.Width, top + size.Height + gap);
+                }
+
+                return;
+            }
+        }
+
+        window.Hide();
+    }
+
+    /// <summary>A left-side column: its left edge, its widest panel and the next free top.</summary>
+    private sealed class Column(double left, double width, double top)
+    {
+        public double Left { get; } = left;
+        public double Width { get; private set; } = width;
+        public double Top { get; private set; } = top;
+
+        public void Fill(double width, double top)
+        {
+            Width = Math.Max(Width, width);
+            Top = top;
         }
     }
 

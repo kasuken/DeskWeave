@@ -108,6 +108,32 @@ internal static partial class NativeMethods
     [LibraryImport("iphlpapi.dll")]
     internal static partial uint GetBestInterface(uint destinationAddress, out uint bestInterfaceIndex);
 
+    internal const int AF_INET = 2;
+    internal const int AF_INET6 = 23;
+    internal const int TCP_TABLE_OWNER_PID_ALL = 5;
+    internal const uint NO_ERROR = 0;
+    internal const uint ERROR_INSUFFICIENT_BUFFER = 122;
+
+    /// <summary>Fills <paramref name="table"/> with MIB_TCPTABLE_OWNER_PID or MIB_TCP6TABLE_OWNER_PID rows.</summary>
+    [LibraryImport("iphlpapi.dll")]
+    internal static partial uint GetExtendedTcpTable(
+        IntPtr table, ref uint size, [MarshalAs(UnmanagedType.Bool)] bool order, int addressFamily, int tableClass, uint reserved);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public uint BatteryLifeTime;
+        public uint BatteryFullLifeTime;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
     internal const uint CRED_TYPE_GENERIC = 1;
 
     [StructLayout(LayoutKind.Sequential)]

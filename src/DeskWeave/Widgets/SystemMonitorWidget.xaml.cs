@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using DeskWeave.Core;
+using DeskWeave.Core.Power;
 using DeskWeave.Services;
 
 namespace DeskWeave.Widgets;
@@ -23,27 +24,28 @@ public partial class SystemMonitorWidget : UserControl
     {
         LogicalProcessors.Text = $"{sample.LogicalProcessors} logical CPUs";
 
-        SetMeter(CpuMeter, CpuValue, sample.Cpu);
+        CpuRing.Update(sample.Cpu, LoadBrush(sample.Cpu, "AccentBrush"));
         _cpuHistory.Add(sample.Cpu);
         DrawHistory();
 
-        SetMeter(RamMeter, RamValue, sample.Memory?.Percent);
-        RamDetail.Text = sample.Memory is { } memory
-            ? $"{Formatting.Bytes(memory.Used)} / {Formatting.Bytes(memory.Total)}"
-            : Formatting.Unavailable;
+        RamRing.Update(sample.Memory?.Percent, LoadBrush(sample.Memory?.Percent, "BlueBrush"));
+        UpdateMemory(sample.Memory);
 
         if (sample.Disk is { } disk)
         {
             DiskLabel.Text = disk.Path;
-            SetMeter(DiskMeter, DiskValue, disk.Percent);
+            DiskRing.Label = disk.Path.TrimEnd('\\');
+            DiskRing.Update(disk.Percent, LoadBrush(disk.Percent, "MagentaBrush"));
             DiskDetail.Text = $"{Formatting.Bytes(disk.Available)} free of {Formatting.Bytes(disk.Total)}";
             DiskIo.Text = $"R {Formatting.Rate(disk.ReadRate)}   W {Formatting.Rate(disk.WriteRate)}";
         }
         else
         {
-            SetMeter(DiskMeter, DiskValue, null);
+            DiskRing.Update(null, Brush("MagentaBrush"));
             DiskDetail.Text = DiskIo.Text = Formatting.Unavailable;
         }
+
+        UpdateBattery(sample.Battery);
 
         CpuTemp.Text = Formatting.Temperature(sample.CpuTemperature);
         CpuTemp.Foreground = TemperatureBrush(sample.CpuTemperature);
@@ -62,6 +64,9 @@ public partial class SystemMonitorWidget : UserControl
         NetAddress.Text = network.Connected ? $"{network.Address}  ·  {network.Interface}" : string.Empty;
         NetDown.Text = " " + Formatting.Rate(network.Download);
         NetUp.Text = " " + Formatting.Rate(network.Upload);
+        SetLine(NetToday, sample.NetworkToday is { } today
+            ? $"Today ↓ {Formatting.Bytes(today.Received)}  ↑ {Formatting.Bytes(today.Sent)}"
+            : null);
     }
 
     public sealed record AcceleratorCard(string Name, string Kind, IReadOnlyList<AcceleratorRow> Rows);
@@ -79,17 +84,63 @@ public partial class SystemMonitorWidget : UserControl
         FanSection.Visibility = index == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void SetMeter(ProgressBar meter, TextBlock value, double? percent)
+    private void UpdateMemory(MemorySample? memory)
     {
-        meter.Value = percent ?? 0;
-        meter.Foreground = percent switch
+        if (memory is null)
         {
-            >= 90 => Brush("RedBrush"),
-            >= 75 => Brush("YellowBrush"),
-            _ => Brush("AccentBrush"),
-        };
-        value.Text = Formatting.Percent(percent);
+            RamDetail.Text = Formatting.Unavailable;
+            SetLine(RamCompressed, null);
+            SetLine(RamCommit, null);
+            SetLine(RamPageFile, null);
+            return;
+        }
+
+        RamDetail.Text = $"{Formatting.Bytes(memory.Used)} / {Formatting.Bytes(memory.Total)}";
+        SetLine(RamCompressed, memory.Compressed is > 0 and { } compressed
+            ? $"{Formatting.Bytes(compressed)} compressed"
+            : null);
+        SetLine(RamCommit, memory is { CommitUsed: { } used, CommitLimit: { } limit }
+            ? $"Commit {Formatting.Bytes(used)} / {Formatting.Bytes(limit)} · {Formatting.Percent(memory.CommitPercent)}"
+            : null);
+        SetLine(RamPageFile, memory is { PageFileUsed: { } pageUsed, PageFileTotal: > 0 and { } pageTotal }
+            ? $"Page file {Formatting.Bytes(pageUsed)} / {Formatting.Bytes(pageTotal)}"
+            : null);
     }
+
+    private void UpdateBattery(BatteryReading? battery)
+    {
+        var visibility = battery is null ? Visibility.Collapsed : Visibility.Visible;
+        BatteryRing.Visibility = BatterySection.Visibility = visibility;
+        Rings.Columns = battery is null ? 3 : 4;
+        if (battery is null)
+        {
+            return;
+        }
+
+        // A low charge only matters while the battery is draining.
+        var draining = battery.State is BatteryState.Discharging or BatteryState.Unknown;
+        BatteryRing.Update(battery.Percent, battery.Percent switch
+        {
+            <= 10 when draining => Brush("RedBrush"),
+            <= 20 when draining => Brush("YellowBrush"),
+            _ => Brush("GreenBrush"),
+        });
+        BatteryStatus.Text = BatteryMath.Status(battery);
+        SetLine(BatteryDetail, BatteryMath.Detail(battery));
+    }
+
+    private static void SetLine(TextBlock line, string? text)
+    {
+        line.Text = text ?? string.Empty;
+        line.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private Brush LoadBrush(double? percent, string baseKey) => Brush(percent switch
+    {
+        >= 90 => "RedBrush",
+        >= 75 => "YellowBrush",
+        _ => baseKey,
+    });
 
     private Brush TemperatureBrush(double? celsius) => celsius switch
     {

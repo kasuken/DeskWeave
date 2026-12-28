@@ -1,6 +1,9 @@
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using DeskWeave.Core;
+using DeskWeave.Core.History;
+using DeskWeave.Core.Power;
 using DeskWeave.Services;
 using DeskWeave.Widgets;
 
@@ -73,6 +76,71 @@ public class SystemMonitorWidgetTests(WpfFixture fixture)
             {
                 window.Close();
             }
+        });
+    }
+
+    [Fact]
+    public void Update_ShowsMemoryDetailBatteryAndTodaysNetworkOnlyWhenKnown()
+    {
+        fixture.Run(() =>
+        {
+            var widget = new SystemMonitorWidget();
+            var memory = new MemorySample(8L << 30, 16L << 30, 50)
+            {
+                CommitUsed = 10L << 30, CommitLimit = 20L << 30, Compressed = 512L << 20,
+                PageFileUsed = 1L << 30, PageFileTotal = 4L << 30,
+            };
+            var sample = new SystemSample(25, 8, memory, null, null, null, new(false, "", "", "", "", null, null), []);
+
+            widget.Update(sample);
+            Assert.Equal("25%", widget.CpuRing.Text);
+            Assert.Equal("8.0 GB / 16.0 GB", widget.RamDetail.Text);
+            Assert.Equal("512 MB compressed", widget.RamCompressed.Text);
+            Assert.Equal("Commit 10.0 GB / 20.0 GB · 50%", widget.RamCommit.Text);
+            Assert.Equal("Page file 1.0 GB / 4.0 GB", widget.RamPageFile.Text);
+            Assert.Equal(Visibility.Collapsed, widget.BatterySection.Visibility);
+            Assert.Equal(Visibility.Collapsed, widget.BatteryRing.Visibility);
+            Assert.Equal(3, widget.Rings.Columns);
+            Assert.Equal(Visibility.Collapsed, widget.NetToday.Visibility);
+
+            widget.Update(sample with
+            {
+                Memory = new MemorySample(8L << 30, 16L << 30, 50),
+                Battery = new BatteryReading(8, BatteryState.Discharging, TimeSpan.FromMinutes(25), 9.5, 81, 300),
+                NetworkToday = new NetworkUsageDay(new DateOnly(2026, 12, 28), 3L << 30, 512L << 20),
+            });
+            Assert.Equal("8.0 GB / 16.0 GB", widget.RamDetail.Text);
+            Assert.Equal(Visibility.Collapsed, widget.RamCompressed.Visibility);
+            Assert.Equal(Visibility.Collapsed, widget.RamCommit.Visibility);
+            Assert.Equal(Visibility.Collapsed, widget.RamPageFile.Visibility);
+            Assert.Equal(Visibility.Visible, widget.BatterySection.Visibility);
+            Assert.Equal(4, widget.Rings.Columns);
+            Assert.Equal("On battery · 25m left", widget.BatteryStatus.Text);
+            Assert.Equal("9.5 W · Health 81% · 300 cycles", widget.BatteryDetail.Text);
+            Assert.Same(Application.Current.FindResource("RedBrush"), widget.BatteryRing.Arc.Stroke);
+            Assert.Equal("Today ↓ 3.0 GB  ↑ 512 MB", widget.NetToday.Text);
+
+            widget.Update(sample with { Battery = new BatteryReading(8, BatteryState.Charging, null, null, null, null) });
+            Assert.Same(Application.Current.FindResource("GreenBrush"), widget.BatteryRing.Arc.Stroke);
+            Assert.Equal(Visibility.Collapsed, widget.BatteryDetail.Visibility);
+        });
+    }
+
+    [Fact]
+    public void RingGauge_ArcRunsClockwiseFromTheTop()
+    {
+        fixture.Run(() =>
+        {
+            Assert.Null(RingGauge.ArcGeometry(null));
+            Assert.Null(RingGauge.ArcGeometry(0));
+            Assert.IsType<EllipseGeometry>(RingGauge.ArcGeometry(100));
+
+            // Half a turn from 12 o'clock to 6 o'clock covers only the right half of the ring.
+            var half = RingGauge.ArcGeometry(50)!.Bounds;
+            Assert.Equal(28, half.Left, 3);
+            Assert.Equal(53.5, half.Right, 3);
+            Assert.Equal(2.5, half.Top, 3);
+            Assert.Equal(53.5, half.Bottom, 3);
         });
     }
 

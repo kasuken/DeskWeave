@@ -52,4 +52,13 @@ public class MetricsTests
         Assert.Equal("N/A", Formatting.Temperature(null));
         Assert.Equal("55°C", Formatting.Temperature(54.6));
     }
+
+    [Theory]
+    [InlineData(-5, "<1m")]
+    [InlineData(59, "<1m")]
+    [InlineData(14 * 60 + 30, "14m")]
+    [InlineData(2 * 3600 + 5 * 60, "2h 5m")]
+    [InlineData(3 * 86400 + 4 * 3600 + 59 * 60, "3d 4h")]
+    public void Duration_UsesTheTwoLargestUnits(int seconds, string expected) =>
+        Assert.Equal(expected, Formatting.Duration(TimeSpan.FromSeconds(seconds)));
 }

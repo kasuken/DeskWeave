@@ -6,11 +6,28 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using DeskWeave.Core;
+using DeskWeave.Core.History;
+using DeskWeave.Core.Power;
 using static DeskWeave.Interop.NativeMethods;
 
 namespace DeskWeave.Services;
 
-public sealed record MemorySample(long Used, long Total, double Percent);
+/// <summary>
+/// Physical memory use. Commit is the Windows commit charge against its limit (RAM plus page files); compressed is
+/// the Memory Compression store; page file values are the space in use and allocated. Null members are unknown.
+/// </summary>
+public sealed record MemorySample(long Used, long Total, double Percent)
+{
+    public long? CommitUsed { get; init; }
+    public long? CommitLimit { get; init; }
+    public long? Compressed { get; init; }
+    public long? PageFileUsed { get; init; }
+    public long? PageFileTotal { get; init; }
+
+    public double? CommitPercent => CommitUsed is { } used && CommitLimit is > 0 and { } limit
+        ? Math.Round(100.0 * used / limit, 1)
+        : null;
+}
 
 public sealed record DiskSample(string Path, long Total, long Used, long Available, double Percent, double? ReadRate, double? WriteRate);
 
@@ -23,7 +40,13 @@ public sealed record NetworkSample(
     string Interface,
     string Address,
     double? Download,
-    double? Upload);
+    double? Upload)
+{
+    /// <summary>Bytes received since the previous sample on the same interface; null on the first sample or a reset.</summary>
+    public long? ReceivedDelta { get; init; }
+
+    public long? SentDelta { get; init; }
+}
 
 public sealed record SystemSample(
     double? Cpu,
@@ -37,6 +60,10 @@ public sealed record SystemSample(
 {
     public IReadOnlyList<ProcessUsage> Processes { get; init; } = [];
     public IReadOnlyList<FanSample> SystemFans { get; init; } = [];
+    public BatteryReading? Battery { get; init; }
+
+    /// <summary>Today's transfer total, added by the host when network history is recorded.</summary>
+    public NetworkUsageDay? NetworkToday { get; init; }
 
     public IEnumerable<FanSample> Fans => SystemFans.Concat(
         Accelerators.Where(a => a.FanRpm.HasValue).Select(a => new FanSample(a.Name, a.FanRpm!.Value)));
@@ -52,6 +79,7 @@ public sealed partial class SystemMetricsSampler : IDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly AcceleratorSampler _accelerators = new();
     private readonly ProcessMetricsSampler _processes = new();
+    private readonly BatterySampler _battery = new();
 
     private CpuTimes? _previousCpu;
     private (long Received, long Sent)? _previousNetwork;
@@ -64,6 +92,8 @@ public sealed partial class SystemMetricsSampler : IDisposable
     private List<PerformanceCounter> _thermalZones = [];
     private bool _sensorsOpened;
     private TimeSpan _nextTachometerProbe;
+    private TimeSpan _nextPageFileProbe;
+    private (long Used, long Total)? _pageFile;
 
     private readonly WifiConnectionCache _wifi = new(ReadWifi);
     private WifiConnectionMonitor? _wifiMonitor;
@@ -87,11 +117,13 @@ public sealed partial class SystemMetricsSampler : IDisposable
         _previousTime = now;
 
         var accelerators = _accelerators.Sample();
-        return new SystemSample(cpu, Environment.ProcessorCount, ReadMemory(), ReadDisk(), ReadCpuTemperature(), null, network,
-            accelerators)
+        var processes = _processes.Sample(_accelerators.ProcessUtilization, _accelerators.ProcessUtilizationAvailable);
+        return new SystemSample(cpu, Environment.ProcessorCount, ReadMemory(now, processes), ReadDisk(), ReadCpuTemperature(),
+            null, network, accelerators)
         {
-            Processes = _processes.Sample(_accelerators.ProcessUtilization, _accelerators.ProcessUtilizationAvailable),
+            Processes = processes,
             SystemFans = ReadSystemFans(now),
+            Battery = _battery.Sample(now),
         };
     }
 
@@ -133,7 +165,7 @@ public sealed partial class SystemMetricsSampler : IDisposable
     private static CpuTimes? ReadCpuTimes() =>
         GetSystemTimes(out var idle, out var kernel, out var user) ? new CpuTimes(idle, kernel, user) : null;
 
-    private static MemorySample? ReadMemory()
+    private MemorySample? ReadMemory(TimeSpan now, IReadOnlyList<ProcessUsage> processes)
     {
         var status = new MEMORYSTATUSEX { dwLength = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MEMORYSTATUSEX>() };
         if (!GlobalMemoryStatusEx(ref status) || status.ullTotalPhys == 0)
@@ -143,7 +175,56 @@ public sealed partial class SystemMetricsSampler : IDisposable
 
         var used = (long)(status.ullTotalPhys - status.ullAvailPhys);
         var total = (long)status.ullTotalPhys;
-        return new MemorySample(used, total, Math.Round(100.0 * used / total, 1));
+
+        // The Memory Compression process's working set is the compressed store, as Task Manager reports it.
+        var compressed = processes.FirstOrDefault(p => p.Name == "Memory Compression")?.WorkingSet;
+        var pageFile = ReadPageFile(now);
+        return new MemorySample(used, total, Math.Round(100.0 * used / total, 1))
+        {
+            CommitLimit = status.ullTotalPageFile > 0 ? (long)status.ullTotalPageFile : null,
+            CommitUsed = status.ullTotalPageFile > 0 ? (long)(status.ullTotalPageFile - status.ullAvailPageFile) : null,
+            Compressed = compressed,
+            PageFileUsed = pageFile?.Used,
+            PageFileTotal = pageFile?.Total,
+        };
+    }
+
+    /// <summary>Page file use from Win32_PageFileUsage, refreshed every 30 seconds; (0, 0) when there is no page file.</summary>
+    private (long Used, long Total)? ReadPageFile(TimeSpan now)
+    {
+        if (now < _nextPageFileProbe)
+        {
+            return _pageFile;
+        }
+
+        _nextPageFileProbe = now + TimeSpan.FromSeconds(30);
+        try
+        {
+            using var search = new ManagementObjectSearcher(@"root\cimv2",
+                "SELECT AllocatedBaseSize, CurrentUsage FROM Win32_PageFileUsage",
+                new System.Management.EnumerationOptions { Rewindable = false, Timeout = TimeSpan.FromSeconds(1) });
+            using var files = search.Get();
+            long used = 0, total = 0;
+            foreach (var file in files)
+            {
+                using (file)
+                {
+                    // Both values are reported in megabytes.
+                    total += Convert.ToInt64(file["AllocatedBaseSize"] ?? 0u) * 1024 * 1024;
+                    used += Convert.ToInt64(file["CurrentUsage"] ?? 0u) * 1024 * 1024;
+                }
+            }
+
+            _pageFile = (used, total);
+        }
+        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Page file telemetry unavailable: {0}", ex.Message);
+            _pageFile = null;
+            _nextPageFileProbe = now + TimeSpan.FromMinutes(10);
+        }
+
+        return _pageFile;
     }
 
     private DiskSample? ReadDisk()
@@ -271,6 +352,8 @@ public sealed partial class SystemMetricsSampler : IDisposable
         var sameInterface = nic.Id == _previousInterface;
         var download = sameInterface ? Rates.PerSecond(_previousNetwork?.Received, counters?.Received, elapsed) : null;
         var upload = sameInterface ? Rates.PerSecond(_previousNetwork?.Sent, counters?.Sent, elapsed) : null;
+        var receivedDelta = sameInterface ? Delta(_previousNetwork?.Received, counters?.Received) : null;
+        var sentDelta = sameInterface ? Delta(_previousNetwork?.Sent, counters?.Sent) : null;
         _previousNetwork = counters;
         _previousInterface = nic.Id;
 
@@ -281,8 +364,15 @@ public sealed partial class SystemMetricsSampler : IDisposable
             _ => "Network",
         };
         var name = wifi && ssid.Length > 0 ? ssid : nic.Name;
-        return new NetworkSample(true, kind, name, nic.Description, AddressOf(nic), download, upload);
+        return new NetworkSample(true, kind, name, nic.Description, AddressOf(nic), download, upload)
+        {
+            ReceivedDelta = receivedDelta,
+            SentDelta = sentDelta,
+        };
     }
+
+    private static long? Delta(long? previous, long? current) =>
+        previous is { } before && current is { } now && now >= before ? now - before : null;
 
     /// <summary>Uses the kernel's best route to a public address (no packets are sent), like `ip route get`.</summary>
     private static NetworkInterface? SelectInterface()
